@@ -66,6 +66,8 @@ M.userView = name => {
     displayName: p.displayName || '', title: p.title || '', status,
     dndUntil: p.dndUntil && p.dndUntil > Date.now() ? p.dndUntil : null,
     away: !!p.away, avatar: u.avatar ? p.avatarKey || '' : '',
+    // Clés publiques d'avant une réinitialisation : ses correspondants en ont besoin pour relire leurs anciens messages
+    ...(p.oldPubs?.length ? { oldPubs: p.oldPubs } : {}),
   };
 };
 // Réglages personnels, envoyés à leur propriétaire seulement

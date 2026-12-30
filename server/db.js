@@ -39,6 +39,7 @@ const Q = {
   removeMember: 'DELETE FROM channel_members WHERE channel = ? AND username = ?',
   saveKey: `INSERT INTO channel_keys (channel, recipient, sender, sender_pub, wrapped) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (channel, recipient) DO NOTHING`,
+  deleteUserKeys: 'DELETE FROM channel_keys WHERE recipient = ?',
   insertMessage: `INSERT INTO messages (id, channel, username, ts, parent, broadcast, enc, text, file, edited, reactions, mentions, pinned, files)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   updateMessage: 'UPDATE messages SET enc = ?, text = ?, edited = ?, reactions = ?, mentions = ?, pinned = ? WHERE id = ?',
@@ -86,6 +87,7 @@ const S = {
   addMember: (channel, user) => ({ sql: Q.addMember, params: [channel, user, Date.now()] }),
   removeMember: (channel, user) => ({ sql: Q.removeMember, params: [channel, user] }),
   saveKey: (channel, recipient, e) => ({ sql: Q.saveKey, params: [channel, recipient, e.from, e.fromPub, J(e.wrapped)] }),
+  deleteUserKeys: name => ({ sql: Q.deleteUserKeys, params: [name] }),
   insertMessage: m => ({
     sql: Q.insertMessage,
     params: [m.id, m.channel, m.user, m.ts, m.parent ?? null, B(m.broadcast), J(m.enc), m.text ?? null, J(m.file), m.edited ?? null,

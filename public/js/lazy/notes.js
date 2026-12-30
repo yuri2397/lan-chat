@@ -6,11 +6,11 @@ import { fmtAgo } from '../lib/format.js';
 import { E2E } from '../lib/e2e.js';
 import { state, bus, isMember, channel, nameOf, label, isAdmin, isDm } from '../core/state.js';
 import { api, post, put, del } from '../core/api.js';
-import { encryptFor, keyFor } from '../core/keys.js';
+import { encryptFor, openWith } from '../core/keys.js';
 import { openPane, paneIs } from '../ui/pane.js';
 import { toast, confirmBox, menu } from '../ui/layer.js';
 
-const open = async n => { try { return { ...n, ...(await E2E.decryptPayload(await keyFor(n.channel), n.enc, n.channel)) }; } catch { return { ...n, title: 'Note chiffrée', text: '', locked: true }; } };
+const open = async n => { try { return { ...n, ...(await openWith(n.channel, key => E2E.decryptPayload(key, n.enc, n.channel))) }; } catch { return { ...n, title: 'Note chiffrée', text: '', locked: true }; } };
 const seal = (ch, title, text) => encryptFor(ch, { note: true, title, text });
 const canWrite = ch => isMember(ch) && !channel(ch)?.archived;
 let view = null; // { ch, z, notes: Map, id, editing, dirty, timer }

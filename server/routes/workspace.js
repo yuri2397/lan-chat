@@ -8,6 +8,7 @@ const rt = require('../realtime');
 const huddles = require('./calls');
 const { dropSessions } = require('./auth');
 const push = require('../push');
+const mail = require('../mail');
 const { route, fail, str, date, buildId } = require('../http');
 const { MAX_AVATAR, MAX_EMOJI, EMOJI_NAME_RE, UPLOAD_DIR, VERSION } = require('../config');
 
@@ -296,7 +297,7 @@ route('GET', '/api/admin/stats', async ({ me }) => {
     daily: daily.map(d => ({ day: d.day, messages: d.messages, users: d.users.size })),
     top: [...channels].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, count]) => ({ name, count, title: M.channels.get(name)?.title || '' })),
     lastSeen: Object.fromEntries(users.map(u => [u, M.users[u].lastSeen || null])),
-    recovery: users.filter(u => M.users[u].recovery).length,
+    recovery: users.filter(u => M.users[u].recovery).length, withRecovery: users.filter(u => M.users[u].recovery), mail: mail.enabled(),
   };
 });
 // Rôle (admin/membre) et désactivation d'un compte

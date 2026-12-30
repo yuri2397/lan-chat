@@ -149,6 +149,20 @@ async function keyFor(ch) {
   return chKeys.get(ch)?.key || null;
 }
 
+// Ouvre un contenu reçu, avec les clés précédentes de la personne si elle a réinitialisé son mot de passe
+async function openWith(ch, fn) {
+  const old = isDm(ch) ? (await directory()).users.get(dmOther(ch))?.oldPubs || [] : [];
+  let error;
+  for (const get of [() => keyFor(ch), ...[...old].reverse().map(p => () => E2E.dmKey(session.priv, p, ch))]) {
+    try {
+      const key = await get();
+      if (!key) throw new Error('Clé de chiffrement indisponible pour cette conversation.');
+      return await fn(key);
+    } catch (e) { error = error || e; }
+  }
+  throw error;
+}
+
 // ---------- Conversations ----------
 // « general », « #general », « @awa » ou l'identifiant brut « @awa|moussa »
 async function resolve({ channel, user }) {
@@ -176,8 +190,7 @@ async function decrypt(m) {
   if (!m.enc) p = { text: m.text || '' };
   else {
     try {
-      const key = await keyFor(m.channel);
-      p = key ? await E2E.decryptPayload(key, m.enc, m.channel) : { locked: true };
+      p = await openWith(m.channel, key => E2E.decryptPayload(key, m.enc, m.channel));
     } catch { p = { locked: true }; }
   }
   const extra = [];
@@ -396,9 +409,7 @@ const tools = {
       const m = (await http('GET', '/api/all')).messages.find(x => x.id === Number(message_id));
       if (!m) throw new Error('Message introuvable (ou trop ancien) : ' + message_id);
       if (!m.file) throw new Error('Ce message n’a pas de fichier joint.');
-      const key = m.enc ? await keyFor(m.channel) : null;
-      if (m.enc && !key) throw new Error('Clé de chiffrement indisponible pour cette conversation.');
-      const p = m.enc ? await E2E.decryptPayload(key, m.enc, m.channel) : {};
+      const p = m.enc ? await openWith(m.channel, key => E2E.decryptPayload(key, m.enc, m.channel)) : {};
       const metas = [p.file, ...(p.files || [])], saved = [];
       const dest = expand(dir || '~/Downloads');
       await mkdir(dest, { recursive: true });
@@ -407,7 +418,7 @@ const tools = {
         const res = await fetch(`${BASE}/files/${f.id}`, { headers: { Authorization: 'Bearer ' + session.token } });
         if (!res.ok) throw new Error('Fichier introuvable sur le serveur.');
         let bytes = new Uint8Array(await res.arrayBuffer());
-        if (m.enc && meta.iv) bytes = await E2E.decryptFile(key, meta.iv, bytes, m.channel);
+        if (m.enc && meta.iv) { const sealed = bytes; bytes = await openWith(m.channel, key => E2E.decryptFile(key, meta.iv, sealed, m.channel)); }
         const out = await freeName(dest, nodePath.basename(meta.name || f.name || `fichier-${m.id}`));
         await writeFile(out, bytes);
         saved.push({ saved: out, size: bytes.length });

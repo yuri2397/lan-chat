@@ -6,7 +6,8 @@ const { promisify } = require('util');
 const M = require('../model');
 const rt = require('../realtime');
 const { route, fail, isB64, validEnc, cleanEnc, str } = require('../http');
-const { NAME_RE, RESERVED, HTTP_ONLY, SESSION_TTL } = require('../config');
+const mail = require('../mail');
+const { NAME_RE, RESERVED, HTTP_ONLY, SESSION_TTL, PUBLIC_URL, RESET_TTL, MAIL } = require('../config');
 
 const scrypt = promisify(crypto.scrypt); // asynchrone : une connexion ne fige pas les autres
 const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -243,6 +244,71 @@ route('POST', '/api/recover/finish', async ({ req, body }) => {
   await dropSessions(name);
   clearFailures(req, name);
   return { token: await newSession(name, req), name, pub: M.users[name].pub };
+}, { public: true });
+
+// ---------- Réinitialisation par un administrateur ----------
+// Sans clé de récupération, la clé privée est perdue avec le mot de passe : la personne reçoit une nouvelle identité.
+// Elle garde son compte et ses conversations ; les clés de canal lui sont re-partagées par les autres membres, mais ses
+// anciens messages privés lui restent illisibles (et l'administrateur ne peut pas les lire non plus).
+// Le lien n'est gardé qu'en mémoire, sous forme d'empreinte : un redémarrage l'annule.
+const resets = new Map(); // empreinte du jeton -> { name, until }
+const resetOf = token => {
+  const r = resets.get(sha256(str(token, 100)));
+  if (!r || r.until < Date.now() || !M.active(r.name)) fail(410, 'Ce lien n\'est plus valable. Demandes-en un nouveau à la personne qui administre le chat.');
+  return r;
+};
+route('POST', '/api/admin/users/:name/reset', async ({ me, params, body }) => {
+  if (!M.isAdmin(me)) fail(403, 'Réservé aux administrateurs');
+  const b = await body(), name = params.name, u = Object.hasOwn(M.users, name) ? M.users[name] : null;
+  if (!u) fail(404, 'Compte introuvable');
+  if (name === me) fail(400, 'Change ton propre mot de passe dans tes préférences');
+  if (u.role !== 'member' && M.users[me].role !== 'owner') fail(403, 'Seul le propriétaire peut réinitialiser le compte d\'un administrateur');
+  if (u.deactivated) fail(400, 'Réactive d\'abord ce compte');
+  const email = str(b.email, 300);
+  if (email && !mail.enabled()) fail(400, 'L\'envoi d\'e-mails n\'est pas configuré sur ce serveur');
+  if (email && !mail.validEmail(email)) fail(400, 'Adresse e-mail invalide');
+  for (const [k, r] of resets) if (r.name === name || r.until < Date.now()) resets.delete(k); // un seul lien valable à la fois
+  const token = crypto.randomBytes(32).toString('base64url');
+  resets.set(sha256(token), { name, until: Date.now() + RESET_TTL });
+  console.log(`Réinitialisation du mot de passe de « ${name} » demandée par « ${me} ».`);
+  const path = `/#/reset/${token}`;
+  let error = null;
+  if (email) {
+    const by = M.users[me].profile?.displayName || me;
+    try {
+      await mail.send({
+        to: email, fromName: MAIL.fromName || M.workspace.name, subject: `${M.workspace.name} : choisis un nouveau mot de passe`,
+        text: `Bonjour,\n\n${by} a demandé un nouveau mot de passe pour ton compte @${name} sur ${M.workspace.name}.\n\nOuvre ce lien pour le choisir (valable 1 heure, une seule fois) :\n${PUBLIC_URL}${path}\n\nCe lien ouvre ton compte : ne le transfère à personne. Si tu n'as rien demandé, préviens ${by}.\n`,
+      });
+    } catch (err) { error = err.message; }
+  }
+  return { path, sent: !!email && !error, error, until: Date.now() + RESET_TTL };
+});
+route('POST', '/api/reset/check', async ({ body }) => {
+  const { name } = resetOf((await body()).token);
+  return { name, displayName: M.users[name].profile?.displayName || '' };
+}, { public: true });
+route('POST', '/api/reset/finish', async ({ req, body }) => {
+  const b = await body();
+  if (!validAuth(b) || !isB64(b.pub, 200)) fail(400, 'Données de compte invalides');
+  const authSalt = crypto.randomBytes(16).toString('base64'), authHash = await hashAuthKey(b.authKey, authSalt);
+  const r = resetOf(b.token), hash = sha256(str(b.token, 100)), { name } = r, u = M.users[name];
+  resets.delete(hash); // retiré avant d'attendre la base : deux envois simultanés ne passent pas tous les deux
+  const next = { ...u, authSalt, authHash, kdfSalt: b.kdfSalt, pub: b.pub, encPriv: cleanEnc(b.encPriv), recovery: null,
+    profile: { ...u.profile, oldPubs: [...(u.profile?.oldPubs || []), u.pub].slice(-10) } };
+  try { await M.db.batch([M.db.S.saveUser(name, next), M.db.S.deleteUserKeys(name)]); }
+  catch (err) { resets.set(hash, r); throw err; }
+  for (const k of ['authSalt', 'authHash', 'kdfSalt', 'pub', 'encPriv', 'recovery', 'profile']) u[k] = next[k];
+  await dropSessions(name);
+  // La nouvelle clé publique d'abord, puis la liste des détenteurs : les membres connectés re-partagent aussitôt
+  rt.broadcast('user', M.userView(name));
+  for (const [ch, held] of Object.entries(M.chanKeys)) {
+    if (!held[name]) continue;
+    delete held[name];
+    rt.broadcast('keys', { channel: ch, holders: M.keyHolders(ch) }, ch);
+  }
+  clearFailures(req, name);
+  return { token: await newSession(name, req), name, pub: u.pub };
 }, { public: true });
 
 module.exports = { sessionOf, dropSessions };

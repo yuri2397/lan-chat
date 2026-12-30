@@ -145,7 +145,15 @@ async function begin(s) {
   setTimeout(() => { if (!state.ready) startOffline().catch(() => {}).then(() => { if (!state.connected) bus.emit('connection'); }); }, 600);
   Push.start();
   if (s.recovered) toast('Mot de passe changé. Ta clé de récupération a servi : crées-en une nouvelle.', { action: 'Créer', onAction: () => preferences('account'), duration: 20000 });
+  if (s.renewed) toast('Mot de passe changé. Crée ta clé de récupération pour ne plus perdre tes messages.', { action: 'Créer', onAction: () => preferences('account'), duration: 20000 });
   if (s.fresh) setTimeout(welcome, 900);
+  else if (!s.recovered && !s.renewed) setTimeout(remindRecovery, 6000);
+}
+// Sans clé de récupération, un mot de passe oublié fait perdre les messages privés : rappelé une fois par semaine
+function remindRecovery() {
+  if (state.stale || !state.ready || state.settings.recovery || Date.now() - Number(store.get('recoveryAsk') || 0) < 7 * 864e5) return;
+  store.set('recoveryAsk', String(Date.now()));
+  toast('Tu n’as pas de clé de récupération : si tu oublies ton mot de passe, tes messages privés seront perdus.', { action: 'Créer', onAction: () => preferences('account'), duration: 20000 });
 }
 // Première connexion : les deux réglages qu'il vaut mieux faire tout de suite
 function welcome() {
@@ -182,9 +190,12 @@ setExpiredHandler(logout);
 (async () => {
   if (!E2E.available()) return showInsecure();
   const s = await E2E.loadSession();
-  if (s?.token && s?.priv) return begin(s);
+  // Lien de réinitialisation : ouvert même si une session existe déjà sur cet appareil, et retiré de l'adresse aussitôt
+  const reset = /^#\/reset\/([\w-]{20,100})$/.exec(location.hash)?.[1] || '';
+  if (reset) history.replaceState(null, '', location.pathname);
+  if (s?.token && s?.priv && !reset) return begin(s);
   document.documentElement.classList.remove('booting');
   let flash = '';
   try { flash = sessionStorage.getItem('lanchat:flash') || ''; sessionStorage.removeItem('lanchat:flash'); } catch {}
-  begin(await showAuth({ flash }));
+  begin(await showAuth({ flash, reset }));
 })();

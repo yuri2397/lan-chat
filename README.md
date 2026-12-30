@@ -76,6 +76,8 @@ Aucun n'est obligatoire en dehors de ceux cités plus haut.
 | `LANCHAT_STUN`, `LANCHAT_TURN_URLS`, `LANCHAT_TURN_SECRET` | STUN public | appels, voir ci-dessous |
 | `LANCHAT_PUSH=0` | activé | couper les notifications push : le serveur ne contacte alors jamais l'extérieur |
 | `LANCHAT_PUSH_CONTACT` | adresse fictive (Compose : l'adresse du site) | adresse (`mailto:…` ou `https://…`) transmise aux services push, pour qu'ils puissent prévenir l'hébergeur d'un problème |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | vides (port 587) | serveur SMTP (Brevo : `smtp-relay.brevo.com`) qui envoie les liens de réinitialisation du mot de passe. Connexion toujours chiffrée ; l'adresse d'expéditeur doit être validée chez le fournisseur. Nom vide : celui de l'espace de travail |
+| `LANCHAT_PUBLIC_URL` | vide (Compose : l'adresse du site) | adresse du chat mise dans ces e-mails |
 | `LANCHAT_PUSH_HOSTS` | vide | hôtes push supplémentaires à accepter (service auto-hébergé) |
 
 ## Notifications push et application installée
@@ -122,7 +124,11 @@ Boutons téléphone et caméra en haut d'une conversation privée : appel en tê
 - **Sessions** : *Préférences → Compte et sécurité* liste les appareils connectés et permet de les fermer à distance. Changer son mot de passe déconnecte tous les autres. Une session inutilisée 90 jours expire ; la base ne contient que l'empreinte des jetons.
 - **Messages éphémères** : par conversation (de 1 heure à 1 an). Passé le délai, messages et fichiers sont supprimés du serveur pour tout le monde, sauf ceux qui sont épinglés. Seuls les messages envoyés après l'activation sont concernés.
 
-**Mot de passe oublié** : chacun peut créer une **clé de récupération** (32 caractères, *Préférences → Compte et sécurité*). Elle ouvre une copie chiffrée de la clé privée, donne un nouveau mot de passe **sans perdre les anciens messages**, et ne sert qu'une fois. Le serveur ne la connaît pas : sans elle, personne ne peut récupérer le compte. L'hébergeur peut alors seulement le supprimer pour qu'il soit recréé :
+**Mot de passe oublié** : chacun peut créer une **clé de récupération** (32 caractères, *Préférences → Compte et sécurité*). Elle ouvre une copie chiffrée de la clé privée, donne un nouveau mot de passe **sans perdre les anciens messages**, et ne sert qu'une fois. Le serveur ne la connaît pas : sans elle, personne ne peut retrouver les anciens messages privés.
+
+Sans clé de récupération, un administrateur ouvre *Administration → Membres → Réinitialiser le mot de passe* : la personne reçoit par e-mail (ou de la main à la main) un lien valable 1 heure, une seule fois, et choisit elle-même son mot de passe. Elle garde son compte, ses canaux et ses groupes, dont les clés lui sont re-partagées dès qu'un autre membre qui les détient est connecté. Ses anciens messages privés lui restent illisibles, à l'administrateur aussi ; ses correspondants les gardent. Son code de sécurité change. Qui détient le lien peut ouvrir le compte : ne le donner qu'à la personne. Seul le propriétaire peut réinitialiser un administrateur.
+
+Pour le compte propriétaire, il reste la suppression, pour qu'il soit recréé :
 ```bash
 node server.js reset-user Awa          # avec DATABASE_URL=… si la base est PostgreSQL
 node server.js make-admin Awa          # donner le rôle d'administrateur
