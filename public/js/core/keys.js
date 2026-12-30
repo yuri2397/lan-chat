@@ -59,6 +59,10 @@ export async function openWith(ch, fn) {
   }
   throw error;
 }
+// Clé publique du destinataire d'un message direct : jointe à l'envoi, pour que le serveur refuse un message chiffré avec
+// une clé qu'il n'a plus
+export const recipientPub = ch => (isDm(ch) ? state.users.get(dmOther(ch))?.pub : undefined);
+export async function reloadUsers() { for (const u of (await api('/api/users')).users) state.users.set(u.name, u); }
 export const hasKey = ch => isDm(ch) ? state.users.has(dmOther(ch)) : state.chKeys.has(ch);
 
 // Le premier membre qui ouvre un canal sans clé la crée et la chiffre pour tous ceux qui doivent la recevoir.
@@ -72,12 +76,12 @@ export function ensureChannelKey(ch) {
 }
 async function createKey(ch) {
   const ck = await E2E.newChannelKey();
-  const keys = {};
+  const keys = {}, pubs = {};
   const targets = audience(ch);
   if (!targets.some(u => u.name === state.me)) targets.push(state.users.get(state.me));
-  for (const u of targets) keys[u.name] = await E2E.wrapChannelKey(state.priv, ck.raw, u.pub, ch);
+  for (const { name, pub } of targets) { pubs[name] = pub; keys[name] = await E2E.wrapChannelKey(state.priv, ck.raw, pub, ch); }
   try {
-    const r = await post('/api/keys', { channel: ch, keys });
+    const r = await post('/api/keys', { channel: ch, keys, pubs });
     state.chKeys.set(ch, ck);
     state.holders[ch] = r.holders;
   } catch { (await reloadKeys()).forEach(c => bus.emit('key', c)); } // créée en même temps par quelqu'un, ou par un autre onglet : on récupère celle-là
@@ -92,9 +96,9 @@ async function shareMissing() {
     const have = new Set(state.holders[ch] || []);
     const missing = audience(ch).filter(u => !have.has(u.name));
     if (!missing.length) continue;
-    const keys = {};
-    for (const u of missing) keys[u.name] = await E2E.wrapChannelKey(state.priv, ck.raw, u.pub, ch);
-    try { state.holders[ch] = (await post('/api/keys', { channel: ch, keys })).holders; } catch {}
+    const keys = {}, pubs = {};
+    for (const { name, pub } of missing) { pubs[name] = pub; keys[name] = await E2E.wrapChannelKey(state.priv, ck.raw, pub, ch); }
+    try { state.holders[ch] = (await post('/api/keys', { channel: ch, keys, pubs })).holders; } catch {}
   }
 }
 

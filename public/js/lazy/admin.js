@@ -95,12 +95,13 @@ async function ws(el, info, setInfo) {
 }
 
 // ---------- Mot de passe oublié d'un membre ----------
-function resetPassword(name, { mail, recovery }) {
+function resetPassword(name, { mail, recovery, sole }) {
   const m = modal({
     title: `Réinitialiser le mot de passe de ${nameOf(name)}`,
     sub: 'La personne reçoit un lien, valable 1 heure et une seule fois, pour choisir elle-même son nouveau mot de passe.',
     body: `<form data-f>${recovery ? '<p class="muted">Cette personne a une <b>clé de récupération</b> : qu’elle l’essaie d’abord, avec « Mot de passe oublié ? » sur l’écran de connexion. Elle ne perdrait rien.</p>' : ''}
       <p class="muted">Elle garde son compte, ses canaux et ses groupes. <b>Ses anciens messages privés lui deviendront illisibles</b> ; ses correspondants pourront toujours les lire.</p>
+      ${sole ? `<p class="form-error">Elle est la seule à détenir la clé de ${sole > 1 ? `${sole} canaux ou groupes : leurs messages actuels seront perdus` : 'un canal ou groupe : ses messages actuels seront perdus'} pour tout le monde. Pour l’éviter, un autre membre doit d’abord l’ouvrir pendant qu’elle est connectée.</p>` : ''}
       ${mail ? '<label class="field"><span>Son adresse e-mail</span><input name="email" type="email" maxlength="254" autocomplete="off" placeholder="prenom@exemple.com"><small>Utilisée pour cet envoi seulement, elle n’est pas enregistrée.</small></label>' : '<p class="muted">L’envoi d’e-mails n’est pas configuré : tu lui transmettras le lien toi-même.</p>'}
       <p class="form-error" role="alert" hidden></p></form>`,
     foot: `<button type="button" class="btn" data-close>Annuler</button><button type="button" class="btn${mail ? '' : ' primary'}" data-go="link">Créer un lien à copier</button>${mail ? '<button type="button" class="btn primary" data-go="mail">Envoyer par e-mail</button>' : ''}`,
@@ -130,7 +131,7 @@ function resetPassword(name, { mail, recovery }) {
 
 // ---------- Membres ----------
 async function members(el) {
-  const { lastSeen, withRecovery, mail } = await api('/api/admin/stats');
+  const { lastSeen, withRecovery, soleKeys, mail } = await api('/api/admin/stats');
   let q = '';
   el.innerHTML = '<h3></h3><input class="input" placeholder="Rechercher un membre…" aria-label="Rechercher un membre"><div class="row-list admin-users"></div>';
   const draw = () => {
@@ -149,7 +150,7 @@ async function members(el) {
     const set = async body => { try { await post(`/api/admin/users/${encodeURIComponent(name)}`, body); setTimeout(draw, 150); } catch (err) { toast(err.message); } };
     menu(b, [
       !u.deactivated ? { label: u.role === 'admin' ? 'Retirer le rôle d’admin' : 'Nommer admin', icon: 'shield', run: () => set({ role: u.role === 'admin' ? 'member' : 'admin' }) } : null,
-      !u.deactivated && (u.role === 'member' || user(state.me).role === 'owner') ? { label: 'Réinitialiser le mot de passe', icon: 'key', run: () => resetPassword(name, { mail, recovery: withRecovery.includes(name) }) } : null,
+      !u.deactivated && (u.role === 'member' || user(state.me).role === 'owner') ? { label: 'Réinitialiser le mot de passe', icon: 'key', run: () => resetPassword(name, { mail, recovery: withRecovery.includes(name), sole: soleKeys[name] || 0 }) } : null,
       u.deactivated ? { label: 'Réactiver le compte', icon: 'check', run: () => set({ deactivated: false }) }
         : { label: 'Désactiver le compte', icon: 'x', danger: true, run: async () => { if (await confirmBox({ title: `Désactiver ${nameOf(name)} ?`, text: 'La personne est déconnectée partout et ne peut plus se connecter. Ses messages restent visibles. Tu pourras réactiver le compte.', ok: 'Désactiver', danger: true })) set({ deactivated: true }); } },
     ], { align: 'end' });

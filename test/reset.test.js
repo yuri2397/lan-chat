@@ -125,3 +125,53 @@ test('réinitialisation : e-mail refusé, le lien reste utilisable à la main', 
   await call('POST', '/api/admin/users/moussa', { as: 'chef', body: { deactivated: true } });
   assert.equal((await call('POST', '/api/reset/check', { body: { token: token(r.path) } })).status, 410);
 });
+
+const reset = async (name, as = 'chef') => {
+  const link = (await call('POST', `/api/admin/users/${name}/reset`, { as, body: {} })).data, s = await secrets('encore-un-' + name);
+  const r = await call('POST', '/api/reset/finish', { body: { token: token(link.path), ...s.body } });
+  assert.equal(r.status, 200);
+  U[name] = { token: r.data.token, priv: s.priv, pub: s.body.pub };
+};
+
+test('réinitialisation : le lien suit les droits de son auteur et le mot de passe', async () => {
+  await register('fatou');
+  const link = (await call('POST', '/api/admin/users/fatou/reset', { as: 'adjointe', body: {} })).data, check = l => call('POST', '/api/reset/check', { body: { token: token(l.path) } });
+  assert.equal((await check(link)).status, 200);
+  await call('POST', '/api/admin/users/fatou', { as: 'chef', body: { role: 'admin' } });
+  assert.equal((await check(link)).status, 410); // une administratrice ne peut pas en réinitialiser une autre
+  await call('POST', '/api/admin/users/fatou', { as: 'chef', body: { role: 'member' } });
+  await call('POST', '/api/admin/users/adjointe', { as: 'chef', body: { role: 'member' } });
+  assert.equal((await check(link)).status, 410);
+  const other = (await call('POST', '/api/admin/users/fatou/reset', { as: 'chef', body: {} })).data;
+  const { kdfSalt } = (await call('GET', '/api/prelogin?name=fatou')).data, { authKey } = await E2E.deriveFromPassword('ancien-fatou', kdfSalt), s = await secrets('retrouve');
+  assert.equal((await call('POST', '/api/me/password', { as: 'fatou', body: { currentKey: authKey, ...s.body } })).status, 200);
+  assert.equal((await check(other)).status, 410);
+});
+
+test('réinitialisation : rien ne part chiffré avec l\'ancienne clé', async () => {
+  for (const n of ['ibou', 'khady']) await register(n);
+  const dm = '@ibou|khady', oldPub = U.khady.pub;
+  const real = globalThis.fetch;
+  globalThis.fetch = (u, o) => real(String(u).startsWith('/') ? BASE + u : u, o); // le vrai code du navigateur
+  try {
+    const { state } = await import('../public/js/core/state.js'), K = await import('../public/js/core/keys.js'), { send } = await import('../public/js/core/outbox.js');
+    Object.assign(state, { me: 'ibou', priv: U.ibou.priv, token: U.ibou.token, users: new Map() });
+    await K.reloadUsers();
+    const enc = await K.encryptFor(dm, { text: 'lundi' });
+    const planned = (await call('POST', '/api/scheduled', { as: 'ibou', body: { channel: dm, enc, at: Date.now() + 3600e3 } })).data;
+    const ck = await E2E.newChannelKey(), wrapped = await E2E.wrapChannelKey(U.ibou.priv, ck.raw, oldPub, 'liens');
+    await reset('khady');
+    // Envoi programmé : refusé, avec la raison
+    const late = await call('POST', `/api/scheduled/${planned.id}/send`, { as: 'ibou' });
+    assert.equal(late.status, 409); assert.match(late.data.error, /réinitialisé/);
+    // Clé de canal préparée pour l'ancienne identité : ignorée
+    const k = await call('POST', '/api/keys', { as: 'ibou', body: { channel: 'liens', keys: { ibou: await E2E.wrapChannelKey(U.ibou.priv, ck.raw, U.ibou.pub, 'liens'), khady: wrapped }, pubs: { khady: oldPub } } });
+    assert.deepEqual(k.data.holders, ['ibou']);
+    // Message direct : ce navigateur ne sait pas encore que la clé a changé ; il le chiffre de nouveau tout seul
+    assert.equal(state.users.get('khady').pub, oldPub);
+    const sent = await send(dm, { text: 'bonjour' });
+    assert.equal(sent.text, 'bonjour');
+    const m = (await call('GET', `/api/messages?channel=${encodeURIComponent(dm)}`, { as: 'khady' })).data.messages.at(-1);
+    assert.equal((await E2E.decryptPayload(await E2E.dmKey(U.khady.priv, U.ibou.pub, dm), m.enc, dm)).text, 'bonjour');
+  } finally { globalThis.fetch = real; }
+});

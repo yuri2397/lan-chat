@@ -189,7 +189,8 @@ route('POST', '/api/keys', async ({ me, body }) => {
   // Quelqu'un qui a déjà la clé n'en crée pas une autre (deux onglets, page rechargée) : il doit reprendre la sienne
   if (existing.includes(me) && keys[me]) fail(409, 'Tu as déjà la clé de ce canal', { holders: existing });
   if (!existing.length && !validEnc(keys[me])) fail(400, 'La clé doit inclure son créateur');
-  const allowed = to => M.users[to] && (!c.private || M.members.get(ch).has(to));
+  // `pubs` : clés publiques utilisées. Une clé préparée pour une identité remplacée entre-temps serait illisible
+  const allowed = to => M.users[to] && (!b.pubs?.[to] || b.pubs[to] === M.users[to].pub) && (!c.private || M.members.get(ch).has(to));
   const added = Object.entries(keys)
     .filter(([to, wrapped]) => allowed(to) && !M.chanKeys[ch]?.[to] && validEnc(wrapped)) // jamais d'écrasement
     .map(([to, wrapped]) => [to, { from: me, fromPub: M.users[me].pub, wrapped: cleanEnc(wrapped) }]);

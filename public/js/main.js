@@ -176,11 +176,12 @@ async function logout(reason) {
   if (leaving) return;
   leaving = true;
   disconnect();
+  const replaced = async () => { const s = await E2E.loadSession(); return !!s && s.token !== state.token; }; // autre onglet déjà reconnecté
   await Promise.race([(async () => {
     try { await fetch('/api/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + state.token } }); } catch {}
-    await Push.forget();
+    if (!await replaced()) await Push.forget();
   })(), new Promise(r => setTimeout(r, 2500))]);
-  await Promise.all([E2E.clearSession(), Offline.clear()]).catch(() => {});
+  if (!await replaced()) await Promise.all([E2E.clearSession(state.token), Offline.clear()]).catch(() => {});
   if (!reason) store.del('drafts'); // départ volontaire : rien de lisible ne reste sur un poste partagé
   try { if (typeof reason === 'string') sessionStorage.setItem('lanchat:flash', reason); } catch {}
   location.reload();

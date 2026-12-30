@@ -54,7 +54,7 @@ const Q = {
   deleteSaved: 'DELETE FROM saved WHERE username = ? AND message_id = ?',
   deleteSavedFor: 'DELETE FROM saved WHERE message_id = ?',
   saveScheduled: `INSERT INTO scheduled (id, username, channel, parent, enc, mentions, at, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (id) DO UPDATE SET enc = excluded.enc, mentions = excluded.mentions, at = excluded.at`,
+    ON CONFLICT (id) DO UPDATE SET enc = excluded.enc, mentions = excluded.mentions, at = excluded.at, created = excluded.created`,
   deleteScheduled: 'DELETE FROM scheduled WHERE id = ?',
   saveNote: `INSERT INTO notes (id, channel, enc, version, created, created_by, updated, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET enc = excluded.enc, version = excluded.version, updated = excluded.updated, updated_by = excluded.updated_by`,

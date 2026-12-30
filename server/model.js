@@ -109,6 +109,8 @@ M.validDm = ch => {
   return M.isDm(ch) && names.length === 2 && names.every(n => M.users[n]) && M.dmId(names[0], names[1]) === ch;
 };
 M.validConvo = ch => M.channels.has(ch) || M.validDm(ch);
+// L'autre personne d'un message direct (soi-même dans ses notes personnelles)
+M.dmOther = (ch, me) => ch.slice(1).split('|').find(n => n !== me) || me;
 M.keyHolders = ch => Object.keys(M.chanKeys[ch] || {});
 M.channelView = c => ({ ...c, members: [...(M.members.get(c.name) || [])], retention: M.retention.get(c.name)?.ms || 0 });
 // Canaux visibles : publics + privés dont on est membre

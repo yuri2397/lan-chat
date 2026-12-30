@@ -204,3 +204,17 @@ test('MCP : erreurs claires (canal inconnu, mauvais mot de passe)', async () => 
   const bad = mcp('awa', 'faux');
   assert.match((await bad.tool('whoami')).error, /incorrect/);
 });
+
+test('MCP : une personne réinitialisée lit ce qu\'on lui envoie juste après, et le MCP relit l\'ancien', async () => {
+  const { messages } = await awa.tool('read_messages', { user: 'moussa' }); // l'annuaire du MCP est en mémoire pour une minute
+  const { data } = await call('POST', '/api/admin/users/moussa/reset', { token: people.awa.token, body: {} });
+  const kdfSalt = E2E.randomB64(16), { authKey, encKey } = await E2E.deriveFromPassword('un autre mot de passe', kdfSalt), id = await E2E.createIdentity(encKey);
+  const done = await call('POST', '/api/reset/finish', { body: { token: data.path.split('/').at(-1), authKey, kdfSalt, pub: id.pub, encPriv: id.encPriv } });
+  assert.equal(done.status, 200);
+  people.moussa = { token: done.data.token, priv: id.priv, pub: id.pub };
+  assert.equal((await awa.tool('send_message', { user: 'moussa', text: 'Te revoilà' })).sent, true);
+  const ch = '@awa|moussa', m = await lastMessage('moussa', ch);
+  assert.equal((await E2E.decryptPayload(await E2E.dmKey(id.priv, people.awa.pub, ch), m.enc, ch)).text, 'Te revoilà');
+  const again = (await awa.tool('read_messages', { user: 'moussa' })).messages;
+  assert.deepEqual(again.slice(0, messages.length).map(x => x.text), messages.map(x => x.text));
+});
