@@ -175,3 +175,56 @@ test('réinitialisation : rien ne part chiffré avec l\'ancienne clé', async ()
     assert.equal((await E2E.decryptPayload(await E2E.dmKey(U.khady.priv, U.ibou.pub, dm), m.enc, dm)).text, 'bonjour');
   } finally { globalThis.fetch = real; }
 });
+
+test('réinitialisation : le correspondant redonne accès aux anciens messages', async () => {
+  for (const n of ['lamine', 'penda', 'sokhna']) await register(n);
+  const dm = '@lamine|penda', real = globalThis.fetch;
+  globalThis.fetch = (u, o) => real(String(u).startsWith('/') ? BASE + u : u, o);
+  try {
+    const { state } = await import('../public/js/core/state.js'), K = await import('../public/js/core/keys.js'), { send } = await import('../public/js/core/outbox.js');
+    const as = async me => { Object.assign(state, { me, priv: U[me].priv, pub: U[me].pub, token: U[me].token, users: new Map(), chKeys: new Map() }); await K.reloadUsers(); await K.reloadKeys(); };
+    const read = async me => { await as(me); const { messages } = (await call('GET', `/api/messages?channel=${encodeURIComponent(dm)}`, { as: me })).data; return (await K.decryptAll(messages) || messages).map(m => (m.locked ? null : m.text)); };
+    const say = async (me, text) => { await as(me); assert.ok(await send(dm, { text })); };
+
+    await say('lamine', 'un'); await say('penda', 'deux');
+    await as('lamine'); assert.equal(state.dmOwed.size, 0); // rien à redonner tant que personne n'a changé de clé
+    await reset('penda');
+    await say('penda', 'trois');
+    assert.deepEqual(await read('penda'), [null, null, 'trois']);
+    assert.deepEqual(await read('lamine'), ['un', 'deux', 'trois']);
+    assert.deepEqual([...state.dmOwed], [dm]);
+
+    // Refus : pas dans la conversation, clé périmée, message direct inventé
+    const enc = await E2E.wrapDmKeys(U.lamine.priv, [], U.penda.pub, dm);
+    assert.equal((await call('POST', '/api/keys/dm', { as: 'sokhna', body: { channel: dm, toPub: U.penda.pub, enc } })).status, 400);
+    assert.equal((await call('POST', '/api/keys/dm', { as: 'lamine', body: { channel: dm, toPub: 'autre', enc } })).status, 409);
+    assert.equal((await call('POST', '/api/keys/dm', { as: 'lamine', body: { channel: '@lamine|personne', toPub: U.penda.pub, enc } })).status, 400);
+
+    await as('lamine'); await K.giveAccess(dm); await K.reloadKeys();
+    assert.equal(state.dmOwed.size, 0);
+    assert.deepEqual(await read('penda'), ['un', 'deux', 'trois']);
+    await as('lamine'); await assert.rejects(K.giveAccess(dm), /déjà/);
+
+    // L'autre change de clé à son tour : ce qui a été reçu reste lisible, et peut être rendu
+    await reset('lamine');
+    assert.deepEqual(await read('lamine'), [null, null, null]);
+    assert.deepEqual(await read('penda'), ['un', 'deux', 'trois']);
+    assert.deepEqual([...state.dmOwed], [dm]);
+    await K.giveAccess(dm);
+    assert.deepEqual(await read('lamine'), ['un', 'deux', 'trois']);
+    // Une nouvelle réinitialisation efface les clés reçues, et l'accès peut être redonné encore une fois
+    await reset('penda');
+    assert.deepEqual(await read('penda'), [null, null, null]);
+    await as('lamine'); assert.deepEqual([...state.dmOwed], [dm]); await K.giveAccess(dm);
+    assert.deepEqual(await read('penda'), ['un', 'deux', 'trois']);
+
+    // Les deux ont changé de clé avant de se redonner accès : seul ce que l'un lit encore est proposé
+    await reset('penda'); await say('penda', 'quatre'); await reset('lamine');
+    await as('lamine'); assert.equal(state.dmOwed.size, 0);
+    await as('penda'); await K.giveAccess(dm);
+    assert.deepEqual(await read('lamine'), [null, null, null, 'quatre']);
+    assert.equal(state.dmOwed.size, 0); // rien de plus à rendre à Penda
+    assert.ok(state.dmPeer[dm] > 0);
+    await assert.rejects(K.giveAccess(dm), /déjà/);
+  } finally { globalThis.fetch = real; }
+});

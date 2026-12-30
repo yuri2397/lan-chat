@@ -5,7 +5,7 @@ import { emojiHtml } from '../lib/markdown.js';
 import { E2E } from '../lib/e2e.js';
 import { state, bus, isDm, isGroup, isDirect, isSelf, dmOther, dmId, channel, isMember, nameOf, statusOf, label, user, presenceOf, groupTitle, retentionOf } from '../core/state.js';
 import { api, post } from '../core/api.js';
-import { decryptAll, ensureChannelKey, hasKey } from '../core/keys.js';
+import { decryptAll, ensureChannelKey, hasKey, giveAccess, reloadKeys, reloadUsers } from '../core/keys.js';
 import { pendingIn } from '../core/outbox.js';
 import { withLate, mergeInto } from '../core/late.js';
 import { Offline } from '../core/offline.js';
@@ -18,7 +18,7 @@ import { avatarHtml } from '../ui/avatar.js';
 import { openProfile } from '../ui/profile.js';
 import { openDetails, editTopic, durationLabel } from '../ui/details.js';
 import { paneIs, closePane } from '../ui/pane.js';
-import { toast, dropToasts } from '../ui/layer.js';
+import { toast, dropToasts, confirmBox } from '../ui/layer.js';
 import { setupDrop } from '../ui/drop.js';
 import { Huddle } from '../rtc/huddle.js';
 
@@ -123,9 +123,37 @@ export function renderBanners() {
     if (isDm(ch) ? !state.users.has(dmOther(ch)) : c && !hasKey(ch) && (c.private ? isMember(ch) : true) && (state.holders[ch] || []).length) {
       html += `<div class="banner">${icon('key')}<span>${isDm(ch) ? `${esc(dmOther(ch))} n’a pas encore de compte.` : 'En attente de la clé de chiffrement : elle arrivera d’elle-même dès qu’un membre sera connecté.'}</span></div>`;
     }
+    if (state.dmOwed.has(ch) && !state.stale) {
+      html += `<div class="banner">${icon('key')}<span><b>${esc(nameOf(dmOther(ch)))}</b> a réinitialisé son mot de passe et ne peut plus lire vos anciens messages.</span><span class="spacer"></span><button type="button" class="btn sm" data-give="${esc(ch)}">Redonner accès</button></div>`;
+    }
   }
   if (el._html !== html) { el._html = html; el.innerHTML = html; }
 }
+
+// La personne a changé de clé : le code affiché en haut de la conversation n'est plus le bon
+bus.on('dm-keys', async () => {
+  const { view, ch } = state.route, el = view === 'channel' && isDm(ch) && $('.safety code', box), pub = el && state.users.get(dmOther(ch))?.pub;
+  if (pub) el.textContent = await E2E.safetyNumber(state.pub, pub);
+});
+// Le nouveau code de sécurité est montré avant : c'est le moment où quelqu'un d'autre pourrait se faire passer pour la personne
+$('#banners').addEventListener('click', async e => {
+  const ch = e.target.closest('[data-give]')?.dataset.give;
+  if (!ch) return;
+  const other = user(dmOther(ch)), pub = other.pub, name = esc(nameOf(other.name)), code = await E2E.safetyNumber(state.pub, pub);
+  if (!await confirmBox({
+    title: `Redonner accès à ${nameOf(other.name)} ?`, ok: 'C’est bien cette personne, redonner accès',
+    text: `<b>Appelle ${name} d’abord</b> : si quelqu’un d’autre a pris son compte, cette personne lirait toute votre conversation.<br><br>Comparez ce code de vive voix. ${name} le trouve en ouvrant ton profil :<br><code>${esc(code)}</code><br><br>Seuls vos messages et fichiers échangés tous les deux sont concernés. C’est définitif.`,
+  })) return;
+  try {
+    if (user(dmOther(ch)).pub !== pub) throw new Error('Cette personne vient encore de changer de clé. Vérifie avec elle, puis réessaie.');
+    await giveAccess(ch);
+    toast(`${nameOf(other.name)} peut de nouveau lire vos anciens messages`);
+  } catch (err) {
+    toast(err.message);
+    await Promise.all([reloadUsers(), reloadKeys()]).catch(() => {});
+    renderBanners();
+  }
+});
 
 // ---------- Introduction (début de la conversation) ----------
 function introEl(ch) {

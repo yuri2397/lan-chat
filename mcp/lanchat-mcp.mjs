@@ -107,8 +107,10 @@ async function directory(fresh = false) {
 }
 
 // ---------- Clés ----------
-async function applyKeys({ mine, holders: h }) {
+let dmKeys = {}; // anciennes clés d'une conversation privée, redonnées par l'autre personne
+async function applyKeys({ mine, holders: h, dm }) {
   holders = h;
+  dmKeys = dm?.mine || {};
   for (const [ch, entry] of Object.entries(mine)) {
     if (chKeys.has(ch)) continue;
     try { chKeys.set(ch, await E2E.unwrapChannelKey(session.priv, entry.wrapped, entry.fromPub, ch)); } catch {}
@@ -163,6 +165,8 @@ async function openWith(ch, fn) {
       return await fn(key);
     } catch (e) { error = error || e; }
   }
+  const given = isDm(ch) && dmKeys[ch];
+  if (given) for (const { key } of await E2E.unwrapDmKeys(session.priv, given.wrapped, given.fromPub, ch).catch(() => [])) { try { return await fn(key); } catch {} }
   throw error;
 }
 

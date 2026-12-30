@@ -23,6 +23,9 @@ export const state = {
   saved: new Set(),       // ids des messages enregistrés (« Plus tard »)
   scheduledCount: 0,
   chKeys: new Map(),      // canal -> { raw, key, ct } (clé AES du canal, en mémoire seulement ; ct : la version chiffrée dont elle vient)
+  dmKeys: {},             // message direct -> anciennes clés reçues de l'autre personne { from, fromPub, wrapped }
+  dmPeer: {},             // message direct -> date depuis laquelle l'autre personne peut lire, si ce n'est pas le début
+  dmOwed: new Set(),      // messages directs dont l'autre personne a perdu les anciens messages, et pas moi
   holders: {},            // canal -> comptes qui ont reçu la clé
   rooms: {},              // canal -> appel de groupe en cours
   route: { view: 'channel', ch: 'general', msg: null },

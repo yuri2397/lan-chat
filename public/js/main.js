@@ -12,7 +12,7 @@ import { $, isMac, desktop } from './lib/dom.js';
 import { E2E } from './lib/e2e.js';
 import { store } from './lib/store.js';
 import { setResolver } from './lib/markdown.js';
-import { state, bus, groupTitle } from './core/state.js';
+import { state, bus, groupTitle, nameOf } from './core/state.js';
 import { setExpiredHandler } from './core/api.js';
 import { connect, disconnect, onEvent, startOffline } from './core/realtime.js';
 import { startRouter, go, openConvo } from './core/router.js';
@@ -83,6 +83,8 @@ bus.on('key', ch => {
   if (visibleConvo(ch)) openChannel(ch);
   if (state.thread?.channel === ch) openThread(state.thread.id);
 });
+bus.on('dm-keys', renderBanners);
+bus.on('access-given', ({ channel, from }) => toast(`${nameOf(from)} t’a redonné accès à vos anciens messages`, { action: 'Voir', onAction: () => openConvo(channel) }));
 bus.on('scheduled', d => { if (d.sent) toast('Ton message programmé vient d’être envoyé'); if (d.failed) toast(`Un message programmé n’est pas parti : ${d.error || 'erreur'}`, { action: 'Voir', onAction: () => go({ view: 'drafts' }) }); });
 bus.on('quote', t => mainComposer.quote(t));
 bus.on('insert-text', t => mainComposer.insert(t));

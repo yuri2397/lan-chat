@@ -100,7 +100,7 @@ function resetPassword(name, { mail, recovery, sole }) {
     title: `Réinitialiser le mot de passe de ${nameOf(name)}`,
     sub: 'La personne reçoit un lien, valable 1 heure et une seule fois, pour choisir elle-même son nouveau mot de passe.',
     body: `<form data-f>${recovery ? '<p class="muted">Cette personne a une <b>clé de récupération</b> : qu’elle l’essaie d’abord, avec « Mot de passe oublié ? » sur l’écran de connexion. Elle ne perdrait rien.</p>' : ''}
-      <p class="muted">Elle garde son compte, ses canaux et ses groupes. <b>Ses anciens messages privés lui deviendront illisibles</b> ; ses correspondants pourront toujours les lire.</p>
+      <p class="muted">Elle garde son compte, ses canaux et ses groupes. <b>Ses anciens messages privés lui deviendront illisibles</b> ; ses correspondants pourront toujours les lire, et lui redonner accès s’ils le veulent.</p>
       ${sole ? `<p class="form-error">Elle est la seule à détenir la clé de ${sole > 1 ? `${sole} canaux ou groupes : leurs messages actuels seront perdus` : 'un canal ou groupe : ses messages actuels seront perdus'} pour tout le monde. Pour l’éviter, un autre membre doit d’abord l’ouvrir pendant qu’elle est connectée.</p>` : ''}
       ${mail ? '<label class="field"><span>Son adresse e-mail</span><input name="email" type="email" maxlength="254" autocomplete="off" placeholder="prenom@exemple.com"><small>Utilisée pour cet envoi seulement, elle n’est pas enregistrée.</small></label>' : '<p class="muted">L’envoi d’e-mails n’est pas configuré : tu lui transmettras le lien toi-même.</p>'}
       <p class="form-error" role="alert" hidden></p></form>`,

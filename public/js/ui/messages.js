@@ -113,7 +113,7 @@ function sharedHtml(s, m) {
 }
 function bodyHtml(m) {
   if (m.call) return callHtml(m);
-  if (m.locked) return `<p class="locked">${icon('lock', 'sm')} Message chiffré : la clé n’est pas encore arrivée sur ce poste.</p>`;
+  if (m.locked) return `<p class="locked">${icon('lock', 'sm')} ${!isDm(m.channel) ? 'Message chiffré : la clé n’est pas encore arrivée sur ce poste.' : isSelf(m.channel) || m.ts < (state.dmPeer[m.channel] || 0) ? 'Message chiffré avec une ancienne clé : il ne peut plus être ouvert.' : `Message chiffré avec une ancienne clé. ${esc(nameOf(m.channel.slice(1).split('|').find(n => n !== state.me)))} peut te redonner accès depuis cette conversation.`}</p>`;
   let html = m.text ? renderText(m.text, { tasks: m.user === state.me && !m.pending }) : '';
   if (m.edited && !m.poll) {
     const tag = `<span class="edited" title="Modifié ${esc(fmtFull(m.edited))}">(modifié)</span>`;

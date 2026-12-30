@@ -11,7 +11,7 @@ import { settle } from './outbox.js';
 let es = null, retryTimer = null, attempts = 0, failingSince = 0;
 const handlers = {};
 export const onEvent = (name, fn) => { handlers[name] = fn; };
-const EVENTS = ['hello', 'presence', 'user', 'channel', 'channel-gone', 'convo', 'keys', 'typing', 'message', 'update', 'delete', 'purge',
+const EVENTS = ['hello', 'presence', 'user', 'channel', 'channel-gone', 'convo', 'keys', 'grant', 'typing', 'message', 'update', 'delete', 'purge',
   'read', 'receipt', 'prefs', 'settings', 'emojis', 'saved', 'scheduled', 'reminder', 'note', 'workspace', 'call', 'huddle', 'huddle-signal', 'kicked'];
 
 function setConnected(on) {
@@ -89,10 +89,11 @@ const core = {
   },
   presence(d) { state.online = new Set(d.online); state.idle = new Set(d.idle); bus.emit('presence'); },
   user(u) {
-    const fresh = state.users.get(u.name)?.pub !== u.pub; // nouveau compte, ou nouvelle clé : les clés de canal sont à lui transmettre
+    const before = state.users.get(u.name), fresh = before?.pub !== u.pub; // nouveau compte, ou nouvelle clé : les clés de canal sont à lui transmettre
     state.users.set(u.name, u);
     bus.emit('users', u.name);
     if (fresh) scheduleShare();
+    if (fresh && before && u.name !== state.me) reloadKeys().then(() => bus.emit('dm-keys')).catch(() => {}); // réinitialisée : ce que je peux lui redonner
   },
   async channel(c) {
     const before = state.channels.get(c.name);
@@ -119,6 +120,12 @@ const core = {
     state.holders[channel] = holders;
     if (holders.includes(state.me) && !state.chKeys.has(channel)) (await reloadKeys()).forEach(ch => bus.emit('key', ch));
     if (state.chKeys.has(channel)) scheduleShare();
+  },
+  // L'accès aux anciens messages d'une conversation privée a été redonné
+  async grant({ channel, from }) {
+    await reloadKeys();
+    bus.emit('dm-keys');
+    if (from !== state.me) { bus.emit('key', channel); bus.emit('access-given', { channel, from }); }
   },
   typing({ user, channel, parent }) {
     if (user === state.me) return;

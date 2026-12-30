@@ -17,8 +17,9 @@ const audience = ch => {
 
 // Un canal supprimé puis recréé sous le même nom pendant qu'on était déconnecté a une autre clé : la nôtre ne vaut plus
 // rien, et chiffrer avec elle rendrait nos messages illisibles. On suit donc toujours ce que dit le serveur.
-export async function applyKeys({ mine, holders }) {
+export async function applyKeys({ mine, holders, dm }) {
   state.holders = holders;
+  state.dmKeys = dm?.mine || {}; state.dmPeer = dm?.peer || {}; state.dmOwed = new Set(dm?.owed || []);
   const added = [];
   const forget = ch => { state.chKeys.delete(ch); delete state.cache[ch]; };
   for (const ch of [...state.chKeys.keys()]) if (!mine[ch]) forget(ch);
@@ -45,7 +46,21 @@ export async function keyFor(ch) {
   }
   return state.chKeys.get(ch)?.key || null;
 }
-// Ouvre un contenu reçu. Message direct : si la personne a réinitialisé son mot de passe, elle a changé de clé ;
+// Anciennes clés d'une conversation privée, reçues après avoir perdu la mienne
+const received = new Map(); // conversation -> { ct, keys: Promise }
+function receivedKeys(ch) {
+  const e = state.dmKeys[ch];
+  if (!e) return Promise.resolve([]);
+  if (received.get(ch)?.ct !== e.wrapped.ct) received.set(ch, { ct: e.wrapped.ct, keys: E2E.unwrapDmKeys(state.priv, e.wrapped, e.fromPub, ch).catch(() => []) });
+  return received.get(ch).keys;
+}
+// Redonne à l'autre personne l'accès à nos anciens messages : les clés de cette conversation seulement
+export async function giveAccess(ch) {
+  const other = state.users.get(dmOther(ch));
+  const raws = [...await Promise.all((other.oldPubs || []).map(p => E2E.oldDmKey(state.priv, p, ch))), ...(await receivedKeys(ch)).map(k => k.raw)];
+  await post('/api/keys/dm', { channel: ch, toPub: other.pub, enc: await E2E.wrapDmKeys(state.priv, raws, other.pub, ch) });
+}
+// Ouvre un contenu reçu. Message direct : si l'un de nous a réinitialisé son mot de passe, il a changé de clé ;
 // ce qui date d'avant s'ouvre avec l'une des précédentes.
 export async function openWith(ch, fn) {
   const old = isDm(ch) ? state.users.get(dmOther(ch))?.oldPubs || [] : [];
@@ -57,6 +72,7 @@ export async function openWith(ch, fn) {
       return await fn(key);
     } catch (e) { error = error || e; }
   }
+  if (isDm(ch)) for (const { key } of await receivedKeys(ch)) { try { return await fn(key); } catch {} }
   throw error;
 }
 // Clé publique du destinataire d'un message direct : jointe à l'envoi, pour que le serveur refuse un message chiffré avec
