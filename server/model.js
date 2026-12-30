@@ -112,6 +112,18 @@ M.validConvo = ch => M.channels.has(ch) || M.validDm(ch);
 // L'autre personne d'un message direct (soi-même dans ses notes personnelles)
 M.dmOther = (ch, me) => ch.slice(1).split('|').find(n => n !== me) || me;
 M.keyHolders = ch => Object.keys(M.chanKeys[ch] || {});
+// Messages directs, après une réinitialisation. Les anciennes clés d'une conversation, confiées par l'autre personne, sont
+// rangées avec celles des canaux (chanKeys['@a|b'][destinataire]) : une nouvelle réinitialisation les efface donc aussi.
+// `mine` : celles que j'ai reçues. `owed` : conversations dont je peux encore ouvrir d'anciens messages, et l'autre non.
+M.dmKeysOf = me => {
+  const mine = {}, owed = [], myKeyAt = M.users[me].profile?.keyAt || 0;
+  for (const ch of M.dmsOf.get(me) || []) {
+    const got = M.chanKeys[ch]?.[me], other = M.dmOther(ch, me), at = M.users[other]?.profile?.keyAt;
+    if (got) mine[ch] = got;
+    if (other !== me && at && M.active(other) && !M.chanKeys[ch]?.[other] && M.convo(ch).list.some(m => m.ts < at && (got || m.ts > myKeyAt))) owed.push(ch);
+  }
+  return { mine, owed };
+};
 M.channelView = c => ({ ...c, members: [...(M.members.get(c.name) || [])], retention: M.retention.get(c.name)?.ms || 0 });
 // Canaux visibles : publics + privés dont on est membre
 M.visibleChannels = user => [...M.channels.values()].filter(c => M.canSee(user, c.name));

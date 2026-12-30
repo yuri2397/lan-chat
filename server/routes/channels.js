@@ -209,5 +209,21 @@ route('GET', '/api/keys', ({ me }) => {
     holders[c.name] = M.keyHolders(c.name);
     if (M.chanKeys[c.name]?.[me]) mine[c.name] = M.chanKeys[c.name][me];
   }
-  return { mine, holders };
+  return { mine, holders, dm: M.dmKeysOf(me) };
+});
+// Redonner à une personne réinitialisée l'accès aux anciens messages d'une conversation privée. Toujours un geste de l'autre
+// personne, jamais automatique : qui aurait volé un lien de réinitialisation lirait tout.
+route('POST', '/api/keys/dm', async ({ me, body }) => {
+  const b = await body(), ch = str(b.channel, 80), to = M.dmOther(ch, me);
+  if (!M.isDm(ch) || !M.validDm(ch) || !M.canSee(me, ch) || to === me) fail(400, 'Conversation inconnue');
+  if (!validEnc(b.enc) || b.enc.ct.length > 8000) fail(400, 'Clés invalides');
+  if (!M.active(to)) fail(400, 'Ce compte est désactivé');
+  if (b.toPub !== M.users[to].pub) fail(409, 'Cette personne vient encore de changer de clé. Vérifie avec elle, puis réessaie.', { rekey: true });
+  const held = M.chanKeys[ch] = M.chanKeys[ch] || Object.create(null);
+  if (held[to]) fail(409, 'L\'accès a déjà été redonné');
+  const e = held[to] = { from: me, fromPub: M.users[me].pub, wrapped: cleanEnc(b.enc) };
+  try { await M.db.batch([M.db.S.deleteKey(ch, to), M.db.S.saveKey(ch, to, e)]); }
+  catch (err) { if (held[to] === e) delete held[to]; throw err; }
+  for (const u of [me, to]) rt.toUser(u, 'grant', { channel: ch, from: me });
+  return { ok: true };
 });

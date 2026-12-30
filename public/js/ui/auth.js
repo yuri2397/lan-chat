@@ -17,7 +17,7 @@ const MODES = {
   login: { title: 'Bon retour !', sub: w => `Connecte-toi à ${w}.`, go: 'Se connecter', wait: 'Vérification…' },
   register: { title: 'Créer ton compte', sub: w => `Rejoins ${w}.`, go: 'Créer mon compte', wait: 'Création de tes clés…' },
   recover: { title: 'Mot de passe oublié', sub: () => 'Ta clé de récupération déverrouille ton compte et tes anciens messages.', go: 'Changer mon mot de passe', wait: 'Récupération…' },
-  reset: { title: 'Nouveau mot de passe', sub: () => 'Choisis le mot de passe de ton compte. Tes canaux et tes groupes sont gardés ; tes anciens messages privés resteront illisibles pour toi.', go: 'Enregistrer et me connecter', wait: 'Création de tes clés…' },
+  reset: { title: 'Nouveau mot de passe', sub: () => 'Choisis le mot de passe de ton compte. Tes canaux et tes groupes sont gardés ; tes anciens messages privés seront illisibles pour toi, sauf si tes correspondants t’y redonnent accès.', go: 'Enregistrer et me connecter', wait: 'Création de tes clés…' },
 };
 const input = (name, label, attrs, modes, extra = '') => `<label class="field" data-for="${modes}"><span>${label}</span>${extra || `<input name="${name}" ${attrs}>`}</label>`;
 // Solidité approximative : la longueur compte plus que les symboles

@@ -218,3 +218,20 @@ test('MCP : une personne réinitialisée lit ce qu\'on lui envoie juste après, 
   const again = (await awa.tool('read_messages', { user: 'moussa' })).messages;
   assert.deepEqual(again.slice(0, messages.length).map(x => x.text), messages.map(x => x.text));
 });
+
+test('MCP : relit les anciens messages privés quand l\'accès lui est redonné', async () => {
+  const kdfSalt = E2E.randomB64(16);
+  await register('fatou', 'mot de passe de fatou');
+  const seal = async (from, to, text, conv) => E2E.encryptPayload(await E2E.dmKey(people[from].priv, people[to].pub, conv), { text }, conv);
+  const conv = '@fatou|moussa';
+  await call('POST', '/api/messages', { token: people.moussa.token, body: { channel: conv, enc: await seal('moussa', 'fatou', 'avant', conv) } });
+  const oldPub = people.fatou.pub, { data } = await call('POST', '/api/admin/users/fatou/reset', { token: people.awa.token, body: {} });
+  const { authKey, encKey } = await E2E.deriveFromPassword('nouveau de fatou', kdfSalt), id = await E2E.createIdentity(encKey);
+  await call('POST', '/api/reset/finish', { body: { token: data.path.split('/').at(-1), authKey, kdfSalt, pub: id.pub, encPriv: id.encPriv } });
+  const fatou = mcp('fatou', 'nouveau de fatou');
+  assert.match((await fatou.tool('read_messages', { user: 'moussa' })).messages[0].text, /illisible/);
+  const enc = await E2E.wrapDmKeys(people.moussa.priv, [await E2E.oldDmKey(people.moussa.priv, oldPub, conv)], id.pub, conv);
+  assert.equal((await call('POST', '/api/keys/dm', { token: people.moussa.token, body: { channel: conv, toPub: id.pub, enc } })).status, 200);
+  const later = mcp('fatou', 'nouveau de fatou');
+  assert.equal((await later.tool('read_messages', { user: 'moussa' })).messages[0].text, 'avant');
+});

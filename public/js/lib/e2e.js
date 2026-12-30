@@ -114,6 +114,19 @@ export const E2E = (() => {
   }
   const dmKey = (priv, theirPub, channel) => sharedKey(priv, theirPub, 'lanchat-dm|' + channel);
 
+  // Anciennes clés d'une conversation privée, confiées à l'autre personne qui a perdu la sienne (mot de passe réinitialisé).
+  // On ne donne que ces clés, propres à cette conversation : jamais sa clé privée.
+  async function oldDmKey(priv, theirOldPub, channel) {
+    const bits = await subtle.deriveBits({ name: 'ECDH', public: await importPub(theirOldPub) }, priv, 256);
+    const hk = await subtle.importKey('raw', bits, 'HKDF', false, ['deriveBits']);
+    return new Uint8Array(await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: te.encode('lanchat-dm|' + channel) }, hk, 256));
+  }
+  const wrapDmKeys = async (priv, raws, toPub, channel) => encryptPayload(await sharedKey(priv, toPub, 'lanchat-dm-old|' + channel), { keys: raws.map(b64) }, channel);
+  async function unwrapDmKeys(priv, enc, fromPub, channel) {
+    const { keys } = await decryptPayload(await sharedKey(priv, fromPub, 'lanchat-dm-old|' + channel), enc, channel);
+    return Promise.all((Array.isArray(keys) ? keys.slice(0, 40) : []).map(k => importChannelKey(unb64(k))));
+  }
+
   // ----- Clés de canal -----
   async function importChannelKey(raw) {
     return { raw, key: await subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']) };
@@ -168,7 +181,7 @@ export const E2E = (() => {
 
   return {
     available, randomB64, deriveFromPassword, createIdentity, openIdentity, rewrapIdentity, newRecoveryCode, deriveFromRecovery,
-    dmKey, newChannelKey, wrapChannelKey, unwrapChannelKey,
+    dmKey, oldDmKey, wrapDmKeys, unwrapDmKeys, newChannelKey, wrapChannelKey, unwrapChannelKey,
     encryptPayload, decryptPayload, encryptFile, decryptFile, safetyNumber,
     saveSession, loadSession, clearSession, reset,
   };

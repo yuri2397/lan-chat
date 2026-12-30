@@ -37,7 +37,7 @@ function hello(me, session) {
     prefs: M.prefs[me] || {},
     reads: M.reads[me] || {},
     unread, threads,
-    keys: { mine, holders },
+    keys: { mine, holders, dm: M.dmKeysOf(me) },
     saved: [...M.savedOf(me)].filter(([, s]) => !s.done).map(([id]) => id),
     scheduled: [...M.scheduled.values()].filter(s => s.user === me).length,
   };
