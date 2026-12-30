@@ -220,10 +220,11 @@ route('POST', '/api/keys/dm', async ({ me, body }) => {
   if (!M.active(to)) fail(400, 'Ce compte est désactivé');
   if (b.toPub !== M.users[to].pub) fail(409, 'Cette personne vient encore de changer de clé. Vérifie avec elle, puis réessaie.', { rekey: true });
   const held = M.chanKeys[ch] = M.chanKeys[ch] || Object.create(null);
-  if (held[to]) fail(409, 'L\'accès a déjà été redonné');
-  const e = held[to] = { from: me, fromPub: M.users[me].pub, wrapped: cleanEnc(b.enc) };
+  const before = held[to], since = M.dmReadableFrom(me, ch);
+  if (since >= M.dmReadableFrom(to, ch)) fail(409, 'Cette personne lit déjà tout ce que tu peux lire');
+  const e = held[to] = { from: me, fromPub: M.users[me].pub, wrapped: { ...cleanEnc(b.enc), since } };
   try { await M.db.batch([M.db.S.deleteKey(ch, to), M.db.S.saveKey(ch, to, e)]); }
-  catch (err) { if (held[to] === e) delete held[to]; throw err; }
+  catch (err) { if (held[to] === e) { if (before) held[to] = before; else delete held[to]; } throw err; }
   for (const u of [me, to]) rt.toUser(u, 'grant', { channel: ch, from: me });
   return { ok: true };
 });

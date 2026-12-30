@@ -217,5 +217,14 @@ test('réinitialisation : le correspondant redonne accès aux anciens messages',
     assert.deepEqual(await read('penda'), [null, null, null]);
     await as('lamine'); assert.deepEqual([...state.dmOwed], [dm]); await K.giveAccess(dm);
     assert.deepEqual(await read('penda'), ['un', 'deux', 'trois']);
+
+    // Les deux ont changé de clé avant de se redonner accès : seul ce que l'un lit encore est proposé
+    await reset('penda'); await say('penda', 'quatre'); await reset('lamine');
+    await as('lamine'); assert.equal(state.dmOwed.size, 0);
+    await as('penda'); await K.giveAccess(dm);
+    assert.deepEqual(await read('lamine'), [null, null, null, 'quatre']);
+    assert.equal(state.dmOwed.size, 0); // rien de plus à rendre à Penda
+    assert.ok(state.dmPeer[dm] > 0);
+    await assert.rejects(K.giveAccess(dm), /déjà/);
   } finally { globalThis.fetch = real; }
 });

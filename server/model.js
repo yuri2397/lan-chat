@@ -114,15 +114,21 @@ M.dmOther = (ch, me) => ch.slice(1).split('|').find(n => n !== me) || me;
 M.keyHolders = ch => Object.keys(M.chanKeys[ch] || {});
 // Messages directs, après une réinitialisation. Les anciennes clés d'une conversation, confiées par l'autre personne, sont
 // rangées avec celles des canaux (chanKeys['@a|b'][destinataire]) : une nouvelle réinitialisation les efface donc aussi.
-// `mine` : celles que j'ai reçues. `owed` : conversations dont je peux encore ouvrir d'anciens messages, et l'autre non.
+// Chacun lit la conversation depuis une date : 0, sa dernière réinitialisation, ou celle d'où partent les clés reçues
+// (`since`, gardé avec elles). Celui qui remonte le plus loin peut redonner accès à l'autre.
+M.dmReadableFrom = (name, ch) => Math.min(M.users[name]?.profile?.keyAt || 0, M.chanKeys[ch]?.[name]?.wrapped.since ?? Infinity);
+// `mine` : clés reçues. `peer` : date depuis laquelle l'autre lit. `owed` : conversations dont je peux ouvrir des messages
+// que l'autre ne peut plus lire.
 M.dmKeysOf = me => {
-  const mine = {}, owed = [], myKeyAt = M.users[me].profile?.keyAt || 0;
+  const mine = {}, peer = {}, owed = [];
   for (const ch of M.dmsOf.get(me) || []) {
-    const got = M.chanKeys[ch]?.[me], other = M.dmOther(ch, me), at = M.users[other]?.profile?.keyAt;
-    if (got) mine[ch] = got;
-    if (other !== me && at && M.active(other) && !M.chanKeys[ch]?.[other] && M.convo(ch).list.some(m => m.ts < at && (got || m.ts > myKeyAt))) owed.push(ch);
+    const other = M.dmOther(ch, me), from = M.dmReadableFrom(me, ch), theirs = M.dmReadableFrom(other, ch);
+    if (M.chanKeys[ch]?.[me]) mine[ch] = M.chanKeys[ch][me];
+    if (other === me) continue;
+    if (theirs) peer[ch] = theirs;
+    if (from < theirs && M.active(other) && M.convo(ch).list.some(m => m.ts >= from && m.ts < theirs)) owed.push(ch);
   }
-  return { mine, owed };
+  return { mine, peer, owed };
 };
 M.channelView = c => ({ ...c, members: [...(M.members.get(c.name) || [])], retention: M.retention.get(c.name)?.ms || 0 });
 // Canaux visibles : publics + privés dont on est membre

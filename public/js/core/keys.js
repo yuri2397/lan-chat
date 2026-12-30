@@ -19,7 +19,7 @@ const audience = ch => {
 // rien, et chiffrer avec elle rendrait nos messages illisibles. On suit donc toujours ce que dit le serveur.
 export async function applyKeys({ mine, holders, dm }) {
   state.holders = holders;
-  state.dmKeys = dm?.mine || {}; state.dmOwed = new Set(dm?.owed || []);
+  state.dmKeys = dm?.mine || {}; state.dmPeer = dm?.peer || {}; state.dmOwed = new Set(dm?.owed || []);
   const added = [];
   const forget = ch => { state.chKeys.delete(ch); delete state.cache[ch]; };
   for (const ch of [...state.chKeys.keys()]) if (!mine[ch]) forget(ch);
