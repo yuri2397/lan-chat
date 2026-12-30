@@ -158,7 +158,12 @@ export const E2E = (() => {
   }
   const saveSession = s => idb('readwrite', st => st.put(s, 'session'));
   const loadSession = () => idb('readonly', st => st.get('session')).catch(() => null);
-  const clearSession = () => idb('readwrite', st => st.delete('session')).catch(() => {});
+  // Seulement si c'est encore celle de ce jeton : un autre onglet a pu se reconnecter entre-temps (tout en une transaction)
+  const clearSession = token => idb('readwrite', st => {
+    const r = st.get('session');
+    r.onsuccess = () => { if (!token || r.result?.token === token) st.delete('session'); };
+    return r;
+  }).catch(() => {});
   function reset() { pubCache.clear(); sharedCaches = new WeakMap(); }
 
   return {

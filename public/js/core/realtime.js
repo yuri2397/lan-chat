@@ -89,7 +89,7 @@ const core = {
   },
   presence(d) { state.online = new Set(d.online); state.idle = new Set(d.idle); bus.emit('presence'); },
   user(u) {
-    const fresh = !state.users.has(u.name);
+    const fresh = state.users.get(u.name)?.pub !== u.pub; // nouveau compte, ou nouvelle clé : les clés de canal sont à lui transmettre
     state.users.set(u.name, u);
     bus.emit('users', u.name);
     if (fresh) scheduleShare();

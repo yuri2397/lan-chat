@@ -238,6 +238,8 @@ async function createMessage(me, b, cid) {
   if (ids.length > MAX_FILES) fail(400, `${MAX_FILES} fichiers au maximum par message`);
   const files = await Promise.all(ids.map(id => pendingFile(me, id)));
   if (ids.some(id => !M.pendingFiles.has(id) || M.pendingFiles.get(id).claimed)) fail(410, 'Fichier introuvable');
+  // Chiffré pour une clé que la personne n'a plus (mot de passe réinitialisé) : elle ne pourrait jamais le lire
+  if (M.isDm(b.channel) && b.toPub && b.toPub !== M.users[M.dmOther(b.channel, me)]?.pub) fail(409, 'Cette personne a une nouvelle clé de chiffrement : renvoie ton message.', { rekey: true });
   const msg = newMessage(me, b);
   if (files.length) msg.file = files[0];
   if (files.length > 1) msg.files = files.slice(1);
@@ -358,7 +360,7 @@ route('POST', '/api/scheduled', async ({ me, body, ctx }) => {
 route('PATCH', '/api/scheduled/:id', async ({ me, params, body }) => {
   const s = scheduledOr404(me, params.id);
   const b = await body();
-  if ('enc' in b) { if (!validEnc(b.enc)) fail(400, 'Message non chiffré refusé'); s.enc = cleanEnc(b.enc); }
+  if ('enc' in b) { if (!validEnc(b.enc)) fail(400, 'Message non chiffré refusé'); s.enc = cleanEnc(b.enc); s.created = Date.now(); }
   if ('mentions' in b) s.mentions = M.cleanMentions(b.mentions);
   if ('at' in b) { validAt(Number(b.at)); s.at = Math.round(b.at); s.error = null; }
   await M.db.write(M.db.S.saveScheduled(s));
@@ -385,6 +387,7 @@ async function sendScheduled(s) {
     if (!M.active(s.user)) fail(403, 'Ce compte a été désactivé');
     await checkPost(s.user, s.channel);
     if (!validParent(s.parent, s.channel)) fail(400, 'Le fil a été supprimé');
+    if (M.isDm(s.channel) && M.users[M.dmOther(s.channel, s.user)]?.profile?.keyAt > s.created) fail(409, 'cette personne a réinitialisé son mot de passe depuis et ne pourrait pas lire ce message. Annule l\'envoi pour retrouver ton texte, puis renvoie-le');
     await publish(newMessage(s.user, s), { also: [M.db.S.deleteScheduled(s.id)], auto: true });
     M.scheduled.delete(s.id);
     rt.toUser(s.user, 'scheduled', { count: scheduledCount(s.user), sent: s.id });

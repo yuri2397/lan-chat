@@ -23,6 +23,15 @@ module.exports = {
   PUSH: process.env.LANCHAT_PUSH !== '0',
   PUSH_HOSTS: list(process.env.LANCHAT_PUSH_HOSTS), // hôtes de plus à accepter (service push auto-hébergé, tests)
   PUSH_CONTACT: process.env.LANCHAT_PUSH_CONTACT || 'mailto:admin@lanchat.invalid',
+  // E-mails (liens de réinitialisation), par SMTP. PUBLIC_URL : adresse mise dans les liens, jamais devinée
+  // d'après la requête (un en-tête Host falsifié enverrait le lien ailleurs).
+  MAIL: {
+    host: process.env.MAIL_HOST || '', port: Number(process.env.MAIL_PORT) || 587,
+    user: process.env.MAIL_USERNAME || '', pass: process.env.MAIL_PASSWORD || '',
+    from: process.env.MAIL_FROM_ADDRESS || '', fromName: process.env.MAIL_FROM_NAME || '', // nom vide : celui de l'espace de travail
+  },
+  PUBLIC_URL: String(process.env.LANCHAT_PUBLIC_URL || '').replace(/\/+$/, ''),
+  RESET_TTL: 3600e3,             // validité d'un lien de réinitialisation
 
   MAX_UPLOAD: 500 * 1024 * 1024, // 500 Mo
   MAX_JSON: 2 * 1024 * 1024,     // 2 Mo (un message chiffré est ~1,4× plus gros que le texte)

@@ -54,7 +54,7 @@ async function http(method, path, { body, token = session?.token, retry = true }
   });
   if (res.status === 401 && token && retry) { session = null; await login(); return http(method, path, { body, retry: false }); }
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error || `${method} ${path} : HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data?.error || `${method} ${path} : HTTP ${res.status}`), { data });
   return data;
 }
 
@@ -128,15 +128,18 @@ async function keyFor(ch) {
   await applyKeys(await http('GET', '/api/keys'));
   if (chKeys.has(ch)) return chKeys.get(ch).key;
   // Personne n'a encore ouvert ce canal : on crée sa clé, comme le ferait le navigateur.
-  const c = dir.channels.get(ch);
+  // Annuaire relu : une clé publique périmée rendrait cette clé illisible pour la personne.
+  const now = await directory(true), c = now.channels.get(ch);
+  if (chKeys.has(ch)) return chKeys.get(ch).key;
   if (c && !(holders[ch] || []).length) {
     const ck = await E2E.newChannelKey();
-    const audience = [...dir.users.values()].filter(u => !u.deactivated && (!c.private || c.members.includes(u.name)));
-    if (!audience.some(u => u.name === session.me)) audience.push(dir.users.get(session.me));
-    const keys = {};
+    const audience = [...now.users.values()].filter(u => !u.deactivated && (!c.private || c.members.includes(u.name)));
+    if (!audience.some(u => u.name === session.me)) audience.push(now.users.get(session.me));
+    const keys = {}, pubs = {};
+    for (const u of audience) pubs[u.name] = u.pub;
     for (const u of audience) keys[u.name] = await E2E.wrapChannelKey(session.priv, ck.raw, u.pub, ch);
     try {
-      holders[ch] = (await http('POST', '/api/keys', { body: { channel: ch, keys } })).holders;
+      holders[ch] = (await http('POST', '/api/keys', { body: { channel: ch, keys, pubs } })).holders;
       chKeys.set(ch, ck);
       return ck.key;
     } catch { await applyKeys(await http('GET', '/api/keys')); }
@@ -147,6 +150,30 @@ async function keyFor(ch) {
     await applyKeys(await http('GET', '/api/keys'));
   }
   return chKeys.get(ch)?.key || null;
+}
+
+// Ouvre un contenu reçu, avec les clés précédentes de la personne si elle a réinitialisé son mot de passe
+async function openWith(ch, fn) {
+  const old = isDm(ch) ? (await directory()).users.get(dmOther(ch))?.oldPubs || [] : [];
+  let error;
+  for (const get of [() => keyFor(ch), ...[...old].reverse().map(p => () => E2E.dmKey(session.priv, p, ch))]) {
+    try {
+      const key = await get();
+      if (!key) throw new Error('Clé de chiffrement indisponible pour cette conversation.');
+      return await fn(key);
+    } catch (e) { error = error || e; }
+  }
+  throw error;
+}
+
+// Chiffre puis publie. Si la personne a changé de clé depuis la lecture de l'annuaire, le serveur refuse : on recommence une fois.
+async function publish(ch, build) {
+  for (let again = false; ; again = true) {
+    const toPub = isDm(ch) ? (await directory(again)).users.get(dmOther(ch))?.pub : undefined, key = await keyFor(ch);
+    if (!key) throw new Error(isDm(ch) ? 'Impossible d’écrire à cette personne.' : 'La clé de chiffrement de ce canal ne t’a pas encore été transmise : ouvre-le une fois dans l’application pendant qu’un membre est connecté, puis réessaie.');
+    try { return await http('POST', '/api/messages', { body: { channel: ch, toPub, ...await build(key) } }); }
+    catch (e) { if (again || !e.data?.rekey) throw e; }
+  }
 }
 
 // ---------- Conversations ----------
@@ -176,8 +203,7 @@ async function decrypt(m) {
   if (!m.enc) p = { text: m.text || '' };
   else {
     try {
-      const key = await keyFor(m.channel);
-      p = key ? await E2E.decryptPayload(key, m.enc, m.channel) : { locked: true };
+      p = await openWith(m.channel, key => E2E.decryptPayload(key, m.enc, m.channel));
     } catch { p = { locked: true }; }
   }
   const extra = [];
@@ -339,12 +365,9 @@ const tools = {
       const ch = await resolve(args);
       const text = String(args.text || '');
       if (!text.trim()) throw new Error('Message vide.');
-      const key = await keyFor(ch);
-      if (!key) throw new Error(isDm(ch) ? 'Impossible d’écrire à cette personne.' : 'La clé de chiffrement de ce canal ne t’a pas encore été transmise : ouvre-le une fois dans l’application pendant qu’un membre est connecté, puis réessaie.');
-      const enc = await E2E.encryptPayload(key, { text }, ch);
-      const body = { channel: ch, enc, mentions: mentionsIn(text, await directory()) };
+      const body = { mentions: mentionsIn(text, await directory()) };
       if (args.thread_id) { body.parent = Number(args.thread_id); if (args.also_to_channel) body.broadcast = true; }
-      const m = await http('POST', '/api/messages', { body });
+      const m = await publish(ch, async key => ({ ...body, enc: await E2E.encryptPayload(key, { text }, ch) }));
       return { sent: true, id: m.id, conversation: label(ch), ...(m.parent ? { thread_of: m.parent } : {}) };
     },
   },
@@ -367,17 +390,15 @@ const tools = {
       if (!info || !info.isFile()) throw new Error('Fichier introuvable : ' + file);
       if (info.size > MAX_UPLOAD) throw new Error('Fichier trop gros (500 Mo max).');
       const ch = await resolve(args);
-      const key = await keyFor(ch);
-      if (!key) throw new Error(isDm(ch) ? 'Impossible d’écrire à cette personne.' : 'La clé de chiffrement de ce canal ne t’a pas encore été transmise : ouvre-le une fois dans l’application pendant qu’un membre est connecté, puis réessaie.');
       const name = nodePath.basename(String(args.name || '').trim() || file);
       const type = MIME[nodePath.extname(name).toLowerCase()] || 'application/octet-stream';
-      const encrypted = await E2E.encryptFile(key, await readFile(file), ch);
-      const fileId = await uploadEncrypted(encrypted.data);
       const text = String(args.text || '');
-      const enc = await E2E.encryptPayload(key, { text, file: { name, type, size: info.size, iv: encrypted.iv } }, ch);
-      const body = { channel: ch, enc, fileId, mentions: mentionsIn(text, await directory()) };
+      const body = { mentions: mentionsIn(text, await directory()) };
       if (args.thread_id) body.parent = Number(args.thread_id);
-      const m = await http('POST', '/api/messages', { body });
+      const m = await publish(ch, async key => {
+        const encrypted = await E2E.encryptFile(key, await readFile(file), ch), fileId = await uploadEncrypted(encrypted.data);
+        return { ...body, fileId, enc: await E2E.encryptPayload(key, { text, file: { name, type, size: info.size, iv: encrypted.iv } }, ch) };
+      });
       return { sent: true, id: m.id, conversation: label(ch), file: name, size: info.size };
     },
   },
@@ -396,9 +417,7 @@ const tools = {
       const m = (await http('GET', '/api/all')).messages.find(x => x.id === Number(message_id));
       if (!m) throw new Error('Message introuvable (ou trop ancien) : ' + message_id);
       if (!m.file) throw new Error('Ce message n’a pas de fichier joint.');
-      const key = m.enc ? await keyFor(m.channel) : null;
-      if (m.enc && !key) throw new Error('Clé de chiffrement indisponible pour cette conversation.');
-      const p = m.enc ? await E2E.decryptPayload(key, m.enc, m.channel) : {};
+      const p = m.enc ? await openWith(m.channel, key => E2E.decryptPayload(key, m.enc, m.channel)) : {};
       const metas = [p.file, ...(p.files || [])], saved = [];
       const dest = expand(dir || '~/Downloads');
       await mkdir(dest, { recursive: true });
@@ -407,7 +426,7 @@ const tools = {
         const res = await fetch(`${BASE}/files/${f.id}`, { headers: { Authorization: 'Bearer ' + session.token } });
         if (!res.ok) throw new Error('Fichier introuvable sur le serveur.');
         let bytes = new Uint8Array(await res.arrayBuffer());
-        if (m.enc && meta.iv) bytes = await E2E.decryptFile(key, meta.iv, bytes, m.channel);
+        if (m.enc && meta.iv) { const sealed = bytes; bytes = await openWith(m.channel, key => E2E.decryptFile(key, meta.iv, sealed, m.channel)); }
         const out = await freeName(dest, nodePath.basename(meta.name || f.name || `fichier-${m.id}`));
         await writeFile(out, bytes);
         saved.push({ saved: out, size: bytes.length });

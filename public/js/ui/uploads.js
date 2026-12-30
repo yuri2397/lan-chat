@@ -1,7 +1,7 @@
 // Pièces jointes en préparation : chaque fichier est chiffré puis envoyé dès qu'il est ajouté, pendant qu'on écrit
 // encore. Au moment d'envoyer, tout est en général déjà parti ; sinon le message s'affiche et attend la fin.
 import { upload } from '../core/api.js';
-import { encryptBlob, rememberFile, fileMeta, ensureChannelKey } from '../core/keys.js';
+import { encryptBlob, rememberFile, fileMeta, ensureChannelKey, recipientPub } from '../core/keys.js';
 import { isDm } from '../core/state.js';
 import { kindOf } from './messages.js';
 
@@ -35,6 +35,7 @@ export function makeUpload(ch, file, extra = {}) {
       if (!isDm(ch)) await ensureChannelKey(ch).catch(() => {});
       const dims = await item.info;
       let enc;
+      item.toPub = recipientPub(ch);
       try { enc = await encryptBlob(ch, file); }
       catch (e) { throw /clé/.test(e.message) ? Object.assign(e, { retry: true }) : new Error('Impossible de chiffrer ce fichier (trop gros pour ce navigateur ?)'); }
       const { fileId } = await upload(enc.data, p => { item.progress = p; change(); }, abort.signal);

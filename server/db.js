@@ -39,6 +39,7 @@ const Q = {
   removeMember: 'DELETE FROM channel_members WHERE channel = ? AND username = ?',
   saveKey: `INSERT INTO channel_keys (channel, recipient, sender, sender_pub, wrapped) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT (channel, recipient) DO NOTHING`,
+  deleteUserKeys: 'DELETE FROM channel_keys WHERE recipient = ?',
   insertMessage: `INSERT INTO messages (id, channel, username, ts, parent, broadcast, enc, text, file, edited, reactions, mentions, pinned, files)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   updateMessage: 'UPDATE messages SET enc = ?, text = ?, edited = ?, reactions = ?, mentions = ?, pinned = ? WHERE id = ?',
@@ -53,7 +54,7 @@ const Q = {
   deleteSaved: 'DELETE FROM saved WHERE username = ? AND message_id = ?',
   deleteSavedFor: 'DELETE FROM saved WHERE message_id = ?',
   saveScheduled: `INSERT INTO scheduled (id, username, channel, parent, enc, mentions, at, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (id) DO UPDATE SET enc = excluded.enc, mentions = excluded.mentions, at = excluded.at`,
+    ON CONFLICT (id) DO UPDATE SET enc = excluded.enc, mentions = excluded.mentions, at = excluded.at, created = excluded.created`,
   deleteScheduled: 'DELETE FROM scheduled WHERE id = ?',
   saveNote: `INSERT INTO notes (id, channel, enc, version, created, created_by, updated, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET enc = excluded.enc, version = excluded.version, updated = excluded.updated, updated_by = excluded.updated_by`,
@@ -86,6 +87,7 @@ const S = {
   addMember: (channel, user) => ({ sql: Q.addMember, params: [channel, user, Date.now()] }),
   removeMember: (channel, user) => ({ sql: Q.removeMember, params: [channel, user] }),
   saveKey: (channel, recipient, e) => ({ sql: Q.saveKey, params: [channel, recipient, e.from, e.fromPub, J(e.wrapped)] }),
+  deleteUserKeys: name => ({ sql: Q.deleteUserKeys, params: [name] }),
   insertMessage: m => ({
     sql: Q.insertMessage,
     params: [m.id, m.channel, m.user, m.ts, m.parent ?? null, B(m.broadcast), J(m.enc), m.text ?? null, J(m.file), m.edited ?? null,

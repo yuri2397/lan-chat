@@ -66,6 +66,8 @@ M.userView = name => {
     displayName: p.displayName || '', title: p.title || '', status,
     dndUntil: p.dndUntil && p.dndUntil > Date.now() ? p.dndUntil : null,
     away: !!p.away, avatar: u.avatar ? p.avatarKey || '' : '',
+    // Clés publiques d'avant une réinitialisation : ses correspondants en ont besoin pour relire leurs anciens messages
+    ...(p.oldPubs?.length ? { oldPubs: p.oldPubs } : {}),
   };
 };
 // Réglages personnels, envoyés à leur propriétaire seulement
@@ -107,6 +109,8 @@ M.validDm = ch => {
   return M.isDm(ch) && names.length === 2 && names.every(n => M.users[n]) && M.dmId(names[0], names[1]) === ch;
 };
 M.validConvo = ch => M.channels.has(ch) || M.validDm(ch);
+// L'autre personne d'un message direct (soi-même dans ses notes personnelles)
+M.dmOther = (ch, me) => ch.slice(1).split('|').find(n => n !== me) || me;
 M.keyHolders = ch => Object.keys(M.chanKeys[ch] || {});
 M.channelView = c => ({ ...c, members: [...(M.members.get(c.name) || [])], retention: M.retention.get(c.name)?.ms || 0 });
 // Canaux visibles : publics + privés dont on est membre

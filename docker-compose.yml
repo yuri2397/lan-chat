@@ -6,6 +6,7 @@
 #   POSTGRES_PASSWORD   mot de passe de la base (obligatoire, long et aléatoire)
 #   LANCHAT_CODE        code demandé pour créer un compte (vide = généré, affiché dans les logs)
 # Notifications push (optionnel) : LANCHAT_PUSH=0, LANCHAT_PUSH_CONTACT, LANCHAT_PUSH_HOSTS (voir README)
+# E-mails (optionnel) : MAIL_HOST, MAIL_PORT, MAIL_USERNAME, MAIL_PASSWORD, MAIL_FROM_ADDRESS, MAIL_FROM_NAME (SMTP, voir README)
 # Relais TURN pour les appels audio (optionnel, voir README « Appels audio ») :
 #   COMPOSE_PROFILES=turn   démarre le service coturn
 #   TURN_SECRET             secret partagé app/coturn (long et aléatoire)
@@ -24,6 +25,14 @@ services:
       LANCHAT_PUSH: ${LANCHAT_PUSH:-}
       LANCHAT_PUSH_CONTACT: ${LANCHAT_PUSH_CONTACT:-https://${TURN_HOST:-chat.digita.sn}}
       LANCHAT_PUSH_HOSTS: ${LANCHAT_PUSH_HOSTS:-}
+      # E-mails de réinitialisation du mot de passe (facultatif, voir README)
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-}
+      LANCHAT_PUBLIC_URL: ${LANCHAT_PUBLIC_URL:-https://${TURN_HOST:-chat.digita.sn}}
     volumes:
       - lanchat-files:/data
     expose:

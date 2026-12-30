@@ -22,6 +22,6 @@ jobs:
       - name: Tests de l'API
         run: npm test
       - name: Tests de l'API sur PostgreSQL
-        run: npm install --no-save && node --test test/api.test.js
+        run: npm install --no-save && node --test test/api.test.js && psql "$TEST_DATABASE_URL" -c "CREATE DATABASE reset" && TEST_DATABASE_URL=postgres://postgres:test@localhost:5432/reset node --test test/reset.test.js
         env:
           TEST_DATABASE_URL: postgres://postgres:test@localhost:5432/postgres

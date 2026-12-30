@@ -45,6 +45,24 @@ export async function keyFor(ch) {
   }
   return state.chKeys.get(ch)?.key || null;
 }
+// Ouvre un contenu reçu. Message direct : si la personne a réinitialisé son mot de passe, elle a changé de clé ;
+// ce qui date d'avant s'ouvre avec l'une des précédentes.
+export async function openWith(ch, fn) {
+  const old = isDm(ch) ? state.users.get(dmOther(ch))?.oldPubs || [] : [];
+  let error;
+  for (const get of [() => keyFor(ch), ...[...old].reverse().map(p => () => E2E.dmKey(state.priv, p, ch))]) {
+    try {
+      const key = await get();
+      if (!key) throw new Error('Clé de chiffrement indisponible');
+      return await fn(key);
+    } catch (e) { error = error || e; }
+  }
+  throw error;
+}
+// Clé publique du destinataire d'un message direct : jointe à l'envoi, pour que le serveur refuse un message chiffré avec
+// une clé qu'il n'a plus
+export const recipientPub = ch => (isDm(ch) ? state.users.get(dmOther(ch))?.pub : undefined);
+export async function reloadUsers() { for (const u of (await api('/api/users')).users) state.users.set(u.name, u); }
 export const hasKey = ch => isDm(ch) ? state.users.has(dmOther(ch)) : state.chKeys.has(ch);
 
 // Le premier membre qui ouvre un canal sans clé la crée et la chiffre pour tous ceux qui doivent la recevoir.
@@ -58,12 +76,12 @@ export function ensureChannelKey(ch) {
 }
 async function createKey(ch) {
   const ck = await E2E.newChannelKey();
-  const keys = {};
+  const keys = {}, pubs = {};
   const targets = audience(ch);
   if (!targets.some(u => u.name === state.me)) targets.push(state.users.get(state.me));
-  for (const u of targets) keys[u.name] = await E2E.wrapChannelKey(state.priv, ck.raw, u.pub, ch);
+  for (const { name, pub } of targets) { pubs[name] = pub; keys[name] = await E2E.wrapChannelKey(state.priv, ck.raw, pub, ch); }
   try {
-    const r = await post('/api/keys', { channel: ch, keys });
+    const r = await post('/api/keys', { channel: ch, keys, pubs });
     state.chKeys.set(ch, ck);
     state.holders[ch] = r.holders;
   } catch { (await reloadKeys()).forEach(c => bus.emit('key', c)); } // créée en même temps par quelqu'un, ou par un autre onglet : on récupère celle-là
@@ -78,9 +96,9 @@ async function shareMissing() {
     const have = new Set(state.holders[ch] || []);
     const missing = audience(ch).filter(u => !have.has(u.name));
     if (!missing.length) continue;
-    const keys = {};
-    for (const u of missing) keys[u.name] = await E2E.wrapChannelKey(state.priv, ck.raw, u.pub, ch);
-    try { state.holders[ch] = (await post('/api/keys', { channel: ch, keys })).holders; } catch {}
+    const keys = {}, pubs = {};
+    for (const { name, pub } of missing) { pubs[name] = pub; keys[name] = await E2E.wrapChannelKey(state.priv, ck.raw, pub, ch); }
+    try { state.holders[ch] = (await post('/api/keys', { channel: ch, keys, pubs })).holders; } catch {}
   }
 }
 
@@ -102,9 +120,7 @@ export async function decryptMsg(m) {
   if (!m) return m;
   if (!m.enc) { m.legacy = true; if (m.file) m.atts = [m.file]; return m; }
   try {
-    const key = await keyFor(m.channel);
-    if (!key) throw new Error('clé manquante');
-    const p = await E2E.decryptPayload(key, m.enc, m.channel);
+    const p = await openWith(m.channel, key => E2E.decryptPayload(key, m.enc, m.channel));
     m.text = txt(p.text);
     // Pièces jointes : le serveur ne connaît que leur identifiant et leur taille, le reste est dans le message chiffré
     if (m.file) m.atts = [m.file, ...(m.files || [])].map((f, i) => ({ ...f, ...CLEAN.file(obj(i ? p.files?.[i - 1] : p.file) || {}), id: f.id, e2e: true }));
@@ -144,9 +160,8 @@ const KEEP = 160 * 1024 * 1024;
 async function loadFile(channel, f) {
   const res = await fetch(`/files/${f.id}`, { headers: { Authorization: 'Bearer ' + state.token } });
   if (!res.ok) throw new Error('Fichier introuvable');
-  const key = await keyFor(channel);
-  if (!key) throw new Error('Clé de chiffrement indisponible');
-  return new Blob([await E2E.decryptFile(key, f.iv, await res.arrayBuffer(), channel)], { type: safeType(f.type) });
+  const data = await res.arrayBuffer();
+  return new Blob([await openWith(channel, key => E2E.decryptFile(key, f.iv, data, channel))], { type: safeType(f.type) });
 }
 // Un document HTML ou SVG ouvert depuis une URL blob: s'exécuterait avec les droits de l'application : jamais
 const safeType = t => (/^(image\/(?!svg)|video\/|audio\/|application\/pdf|text\/plain)/.test(t || '') ? t : 'application/octet-stream');

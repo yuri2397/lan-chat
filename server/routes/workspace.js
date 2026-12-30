@@ -8,6 +8,7 @@ const rt = require('../realtime');
 const huddles = require('./calls');
 const { dropSessions } = require('./auth');
 const push = require('../push');
+const mail = require('../mail');
 const { route, fail, str, date, buildId } = require('../http');
 const { MAX_AVATAR, MAX_EMOJI, EMOJI_NAME_RE, UPLOAD_DIR, VERSION } = require('../config');
 
@@ -90,7 +91,9 @@ route('PATCH', '/api/me', async ({ me, body }) => {
   if ('quiet' in b) p.quiet = cleanQuiet(b.quiet);
   if ('receipts' in b) p.receipts = !!b.receipts;
   await M.db.write(M.db.S.saveUser(me, { ...M.users[me], profile: p })); // retenu une fois enregistré
-  M.users[me].profile = p;
+  // Une réinitialisation a pu se terminer pendant l'écriture : ses clés sont gardées
+  const { oldPubs, keyAt } = M.users[me].profile || {};
+  M.users[me].profile = { ...p, ...(oldPubs ? { oldPubs, keyAt } : {}) };
   if (['displayName', 'title', 'status', 'dndUntil', 'away'].some(k => k in b)) rt.broadcast('user', M.userView(me));
   if (['notify', 'quiet', 'receipts'].some(k => k in b)) rt.toUser(me, 'settings', M.settingsOf(me));
   return M.userView(me);
@@ -296,7 +299,14 @@ route('GET', '/api/admin/stats', async ({ me }) => {
     daily: daily.map(d => ({ day: d.day, messages: d.messages, users: d.users.size })),
     top: [...channels].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([name, count]) => ({ name, count, title: M.channels.get(name)?.title || '' })),
     lastSeen: Object.fromEntries(users.map(u => [u, M.users[u].lastSeen || null])),
-    recovery: users.filter(u => M.users[u].recovery).length,
+    recovery: users.filter(u => M.users[u].recovery).length, withRecovery: users.filter(u => M.users[u].recovery),
+    // Conversations dont une seule personne détient encore la clé : la réinitialiser les rendrait illisibles pour tous
+    soleKeys: Object.entries(M.chanKeys).reduce((acc, [ch, held]) => {
+      const names = Object.keys(held).filter(M.active);
+      if (names.length === 1 && M.channels.has(ch) && M.convo(ch).last) acc[names[0]] = (acc[names[0]] || 0) + 1;
+      return acc;
+    }, {}),
+    mail: mail.enabled(),
   };
 });
 // Rôle (admin/membre) et désactivation d'un compte

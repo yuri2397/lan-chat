@@ -4,7 +4,8 @@
 import { state, bus } from './state.js';
 import { post } from './api.js';
 import { store } from '../lib/store.js';
-import { encryptFor, decryptMsg } from './keys.js';
+import { E2E } from '../lib/e2e.js';
+import { encryptFor, decryptMsg, openWith, recipientPub, reloadUsers } from './keys.js';
 
 export const pending = new Map(); // cid -> message affiché { id: cid, cid, pending: true, failed?, ... }
 const KEY = () => `outbox:${state.me}`;
@@ -26,10 +27,12 @@ export function send(ch, payload, { parent = null, broadcast = false, mentions =
     ...(payload.poll ? { poll: payload.poll } : {}), ...(payload.shared ? { shared: payload.shared } : {}), ...(payload.call ? { call: payload.call } : {}),
   };
   m.prepare = async () => {
+    const toPub = recipientPub(ch);
+    for (const u of uploads) if (u.done && u.toPub !== toPub) u.reset(); // chiffré avant que la personne change de clé
     const files = await Promise.all(uploads.map(u => u.ready()));
     const metas = files.map(({ meta: { id, ...rest } }) => rest);
     const full = { ...payload, ...(metas[0] ? { file: metas[0] } : {}), ...(metas.length > 1 ? { files: metas.slice(1) } : {}) };
-    m.body = { channel: ch, cid, enc: await encryptFor(ch, full), mentions, ...(parent ? { parent } : {}), ...(broadcast ? { broadcast: true } : {}), ...(files.length ? { fileIds: files.map(f => f.fileId) } : {}) };
+    m.body = { channel: ch, cid, ...(toPub ? { toPub } : {}), enc: await encryptFor(ch, full), mentions, ...(parent ? { parent } : {}), ...(broadcast ? { broadcast: true } : {}), ...(files.length ? { fileIds: files.map(f => f.fileId) } : {}) };
     save();
   };
   pending.set(cid, m);
@@ -43,6 +46,15 @@ function deliver(m) {
   chains.set(m.channel, run.catch(() => {}));
   return run;
 }
+// La personne a changé de clé (mot de passe réinitialisé) depuis que ce message a été chiffré : on le chiffre de nouveau
+async function rekey(m) {
+  await reloadUsers();
+  if (m.uploads?.length) { m.body = null; m.uploads.forEach(u => u.reset()); return; }
+  if (m.body.fileIds?.length) throw new Error('Cette personne a une nouvelle clé de chiffrement : joins de nouveau le fichier.');
+  const { channel } = m.body, payload = await openWith(channel, key => E2E.decryptPayload(key, m.body.enc, channel)), toPub = recipientPub(channel);
+  m.body = { ...m.body, toPub, enc: await encryptFor(channel, payload) };
+  save();
+}
 async function attempt(m) {
   if (!pending.has(m.cid)) return null;
   try {
@@ -51,13 +63,17 @@ async function attempt(m) {
     const known = m.settled || await decryptMsg(sent);
     settle(m.cid, known);
     return known;
-  } catch (err) {
+  } catch (e) {
+    let err = e;
     if (!pending.has(m.cid)) return m.settled || null; // l'événement temps réel est arrivé avant la réponse
     // Le serveur n'a plus les fichiers (message resté trop longtemps en attente) : on les renvoie, une fois
     if (err.status === 410 && m.uploads?.length && !m.again) {
       m.again = true; m.body = null;
       m.uploads.forEach(u => u.reset());
       return attempt(m);
+    }
+    if (err.data?.rekey && !m.rekeyed) {
+      try { await rekey(m); m.rekeyed = true; return attempt(m); } catch (e2) { err = e2; }
     }
     m.failed = err.retry ? 'waiting' : 'error';
     m.error = err.message;

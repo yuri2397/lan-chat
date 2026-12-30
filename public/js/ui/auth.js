@@ -17,6 +17,7 @@ const MODES = {
   login: { title: 'Bon retour !', sub: w => `Connecte-toi à ${w}.`, go: 'Se connecter', wait: 'Vérification…' },
   register: { title: 'Créer ton compte', sub: w => `Rejoins ${w}.`, go: 'Créer mon compte', wait: 'Création de tes clés…' },
   recover: { title: 'Mot de passe oublié', sub: () => 'Ta clé de récupération déverrouille ton compte et tes anciens messages.', go: 'Changer mon mot de passe', wait: 'Récupération…' },
+  reset: { title: 'Nouveau mot de passe', sub: () => 'Choisis le mot de passe de ton compte. Tes canaux et tes groupes sont gardés ; tes anciens messages privés resteront illisibles pour toi.', go: 'Enregistrer et me connecter', wait: 'Création de tes clés…' },
 };
 const input = (name, label, attrs, modes, extra = '') => `<label class="field" data-for="${modes}"><span>${label}</span>${extra || `<input name="${name}" ${attrs}>`}</label>`;
 // Solidité approximative : la longueur compte plus que les symboles
@@ -25,12 +26,14 @@ function strength(pw) {
   return pw.length < 8 ? [0, 'Trop court'] : s < 14 ? [1, 'Faible'] : s < 19 ? [2, 'Correct'] : [3, 'Solide'];
 }
 // Affiche l'écran ; résout avec la session { name, token, priv, pub, fresh } une fois connecté
-export function showAuth({ flash = '' } = {}) {
+export function showAuth({ flash = '', reset = '' } = {}) {
   return new Promise(async resolve => {
     const account = store.get('account'), legacy = store.get('user');
     let mode = 'login', workspace = 'LAN Chat';
     const ask = fetch('/api/prelogin?name=').then(r => r.json()).then(d => d.workspace || workspace).catch(() => workspace);
     workspace = await Promise.race([ask, new Promise(r => setTimeout(r, 1200, workspace))]);
+    let target = null; // lien de réinitialisation : le compte concerné
+    if (reset) { try { target = await postJson('/api/reset/check', { token: reset }); } catch (e) { flash = e.message; } }
     const el = $('#auth');
     el.innerHTML = `<section class="auth-brand">
         <div class="auth-logo"><img src="/icon.svg" alt="">${esc(workspace)}</div>
@@ -41,16 +44,17 @@ export function showAuth({ flash = '' } = {}) {
       <section class="auth-form-wrap"><form class="auth-form" novalidate>
         <h2 data-title></h2><p data-sub></p>
         <div class="seg" role="tablist"><button type="button" role="tab" data-mode="login">Se connecter</button><button type="button" role="tab" data-mode="register">Créer un compte</button></div>
-        ${input('username', 'Pseudo', '', 'login register recover', '<div class="input-prefix"><b>@</b><input name="username" maxlength="32" placeholder="awa.ndiaye" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>')}
+        ${input('username', 'Pseudo', '', 'login register recover reset', '<div class="input-prefix"><b>@</b><input name="username" maxlength="32" placeholder="awa.ndiaye" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>')}
         ${input('displayName', 'Nom complet <small>(facultatif)</small>', 'maxlength="60" placeholder="Awa Ndiaye" autocomplete="name"', 'register')}
         ${input('recovery', 'Clé de récupération', 'autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH-…"', 'recover')}
-        ${input('password', '<em data-pwlabel>Mot de passe</em>', '', 'login register recover', `<div class="input-pw"><input name="password" type="password" required><button type="button" data-eye aria-label="Afficher le mot de passe" title="Afficher le mot de passe">${icon('eye')}</button></div><span class="pw-meter" data-meter hidden><i></i><i></i><i></i><small></small></span>`)}
-        ${input('password2', 'Confirme le mot de passe', 'type="password" autocomplete="new-password"', 'register recover')}
+        <p class="auth-note" data-for="recover">Pas de clé de récupération ? Demande un lien de réinitialisation à la personne qui administre le chat.</p>
+        ${input('password', '<em data-pwlabel>Mot de passe</em>', '', 'login register recover reset', `<div class="input-pw"><input name="password" type="password" required><button type="button" data-eye aria-label="Afficher le mot de passe" title="Afficher le mot de passe">${icon('eye')}</button></div><span class="pw-meter" data-meter hidden><i></i><i></i><i></i><small></small></span>`)}
+        ${input('password2', 'Confirme le mot de passe', 'type="password" autocomplete="new-password"', 'register recover reset')}
         <label class="field" data-for="register"><span>Code d’accès de l’équipe</span><input name="code" autocomplete="off" spellcheck="false" placeholder="abcd-efgh"><small>Demande-le à la personne qui administre le chat.</small></label>
         <p class="auth-note" data-for="register">Ton mot de passe protège aussi ta clé de chiffrement. Une fois connecté, crée une <b>clé de récupération</b> : sans elle, un mot de passe oublié rend tes anciens messages illisibles.</p>
         <p class="form-error" role="alert" hidden></p>
         <button class="btn primary" type="submit"></button>
-        <p class="auth-links"><button type="button" class="link-btn" data-mode="recover" data-for="login">Mot de passe oublié ?</button><button type="button" class="link-btn" data-mode="login" data-for="recover">Retour à la connexion</button></p>
+        <p class="auth-links"><button type="button" class="link-btn" data-mode="recover" data-for="login">Mot de passe oublié ?</button><button type="button" class="link-btn" data-mode="login" data-for="recover reset">Retour à la connexion</button></p>
         <p class="auth-foot">${icon('lock')}<span>Ton mot de passe n’est jamais envoyé : il sert seulement à déverrouiller tes clés, ici.</span></p>
       </form></section>`;
     el.hidden = false;
@@ -62,10 +66,13 @@ export function showAuth({ flash = '' } = {}) {
     };
     const setMode = m => {
       mode = m;
+      $('.seg', el).hidden = m === 'reset';
+      f('username').readOnly = m === 'reset';
+      if (m === 'reset') f('username').value = target.name;
       el.querySelectorAll('.seg [data-mode]').forEach(b => { b.classList.toggle('on', b.dataset.mode === m); b.setAttribute('aria-selected', b.dataset.mode === m); });
       el.querySelectorAll('[data-for]').forEach(x => { x.hidden = !x.dataset.for.split(' ').includes(m); });
       f('password').autocomplete = m === 'login' ? 'current-password' : 'new-password';
-      $('[data-pwlabel]', el).textContent = m === 'recover' ? 'Nouveau mot de passe' : 'Mot de passe';
+      $('[data-pwlabel]', el).textContent = m === 'recover' || m === 'reset' ? 'Nouveau mot de passe' : 'Mot de passe';
       $('[data-title]', el).textContent = MODES[m].title;
       $('[data-sub]', el).textContent = MODES[m].sub(workspace);
       btn.textContent = MODES[m].go;
@@ -79,7 +86,7 @@ export function showAuth({ flash = '' } = {}) {
     });
     f('password').addEventListener('input', meter);
     f('username').value = account || legacy || '';
-    setMode(!account && legacy ? 'register' : 'login'); // ancien utilisateur sans compte : on lui propose d'en créer un
+    setMode(target ? 'reset' : !account && legacy ? 'register' : 'login'); // ancien utilisateur sans compte : on lui propose d'en créer un
     setError(flash);
     (f('username').value ? f('password') : f('username')).focus();
 
@@ -99,8 +106,8 @@ export function showAuth({ flash = '' } = {}) {
       busy(btn, async () => {
         btn.lastChild.textContent = MODES[mode].wait;
         try {
-          const session = await RUN[mode]({ name, pw, displayName: f('displayName').value, code: f('code').value.trim(), recovery: f('recovery').value });
-          const { fresh, recovered, ...keep } = session;
+          const session = await RUN[mode]({ name, pw, displayName: f('displayName').value, code: f('code').value.trim(), recovery: f('recovery').value, reset });
+          const { fresh, recovered, renewed, ...keep } = session;
           try { await E2E.saveSession(keep); } catch {} // navigation privée : il faudra se reconnecter au rechargement
           store.set('account', session.name);
           el.hidden = true; el.innerHTML = '';
@@ -132,6 +139,12 @@ const RUN = {
     const encPriv = await E2E.rewrapIdentity(rec.encKey, old.encPriv, encKey);
     const r = await postJson('/api/recover/finish', { name, recoveryKey: rec.authKey, authKey, kdfSalt, encPriv });
     return { name: r.name, token: r.token, priv: await E2E.openIdentity(encKey, encPriv), pub: r.pub, recovered: true };
+  },
+  // Lien d'un administrateur : l'ancienne clé privée est perdue, une nouvelle identité la remplace
+  async reset({ pw, reset }) {
+    const kdfSalt = E2E.randomB64(16), { authKey, encKey } = await E2E.deriveFromPassword(pw, kdfSalt), id = await E2E.createIdentity(encKey);
+    const r = await postJson('/api/reset/finish', { token: reset, kdfSalt, authKey, pub: id.pub, encPriv: id.encPriv });
+    return { name: r.name, token: r.token, priv: id.priv, pub: id.pub, renewed: true };
   },
 };
 
